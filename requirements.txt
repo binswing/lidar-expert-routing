@@ -1,5 +1,6 @@
-# molab ships torch 2.11.0+cu130. Do NOT reinstall it: the pin below is already
-# satisfied by the preinstalled build, so `uv pip install -r requirements.txt` leaves it alone.
+# molab ships torch 2.11.0+cu130 for the Blackwell GPU. Do NOT reinstall it.
+# Install with `python scripts/molab/install.py`, which pins the installed torch
+# build in a constraints file so no dependency can replace it.
 torch==2.11.0
 spconv-cu126==2.3.8
 numpy
@@ -11,3 +12,13 @@ aiohttp
 torch_geometric
 timm
 addict
+
+# also imported by Pointcept's training path (found with a static import scan
+# of the pinned commit; see experts/README.md)
+scipy
+pillow
+yapf
+termcolor
+tensorboardX
+wandb
+packaging

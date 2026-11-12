@@ -1,0 +1,165 @@
+diff --git a/pointcept/datasets/__init__.py b/pointcept/datasets/__init__.py
+index a9cb356..e58a292 100644
+--- a/pointcept/datasets/__init__.py
++++ b/pointcept/datasets/__init__.py
+@@ -7,35 +7,5 @@ from .defaults import (
+ from .builder import build_dataset
+ from .utils import point_collate_fn, collate_fn
+ 
+-# indoor scene
+-from .s3dis import S3DISDataset
+-from .scannet import (
+-    ScanNetDataset,
+-    ScanNet200Dataset,
+-)
+-from .scannetpp import ScanNetPPDataset
+-from .scannet_pair import ScanNetPairDataset
+-from .hm3d import HM3DDataset
+-from .structure3d import Structured3DDataset
+-from .aeo import AEODataset
+-
+-# outdoor scene
+-from .semantic_kitti import SemanticKITTIDataset, SemanticKITTIImagePointDataset
+-from .nuscenes import NuScenesDataset, NuScenesImagePointDataset
+-from .waymo import WaymoDataset
+-from .hk import HKDataset
+-
+-# object
+-from .modelnet import ModelNetDataset
+-from .shapenet_part import ShapeNetPartDataset
+-from .cap3d import Cap3DDataset, Cap3DImagePointDataset
+-from .scanobjectnn import (
+-    ScanObjectNNDataset,
+-    ScanObjectNNHardestDataset,
+-    ScanObjectNNRawDataset,
+-)
+-from .partnet import PartNetDataDataset
+-from .partnete import PartNetEDataset
+-
+-# dataloader
+-from .dataloader import MultiDatasetDataloader
++# LiDAR-routing patch: only SemanticKITTI is imported; the other datasets are unused.
++from .semantic_kitti import SemanticKITTIDataset
+diff --git a/pointcept/datasets/semantic_kitti.py b/pointcept/datasets/semantic_kitti.py
+index 955a224..e9bfb59 100644
+--- a/pointcept/datasets/semantic_kitti.py
++++ b/pointcept/datasets/semantic_kitti.py
+@@ -9,7 +9,11 @@ import os
+ import numpy as np
+ from PIL import Image
+ import torch
+-import open3d as o3d
++
++try:  # LiDAR-routing patch: open3d is only used by SemanticKITTIImagePointDataset
++    import open3d as o3d
++except ImportError:
++    o3d = None
+ import random
+ 
+ from .builder import DATASETS
+diff --git a/pointcept/datasets/utils.py b/pointcept/datasets/utils.py
+index 9393ffd..53a012a 100644
+--- a/pointcept/datasets/utils.py
++++ b/pointcept/datasets/utils.py
+@@ -12,10 +12,24 @@ import torch
+ from torch.utils.data.dataloader import default_collate
+ import torch.nn.functional as F
+ 
+-from torch_scatter import scatter_min
+ from pointcept.models.utils import offset2batch
+ 
+ 
++def scatter_min(src, index, dim=0):
++    """LiDAR-routing patch: stand-in for torch_scatter.scatter_min along dim 0.
++
++    torch_scatter has no wheel for torch 2.11 + CUDA 13. Returns (minimum, None);
++    the arg-min that torch_scatter also returns is not used in this file.
++    """
++    assert dim == 0
++    index = index.long()
++    size = int(index.max()) + 1
++    expanded = index.view(-1, *([1] * (src.dim() - 1))).expand_as(src)
++    out = src.new_zeros((size, *src.shape[1:]))
++    out = out.scatter_reduce(0, expanded, src, reduce="amin", include_self=False)
++    return out, None
++
++
+ def collate_fn(batch):
+     """
+     collate function for point cloud which support dict and list,
+diff --git a/pointcept/engines/hooks/__init__.py b/pointcept/engines/hooks/__init__.py
+index 41c0320..479e1c3 100644
+--- a/pointcept/engines/hooks/__init__.py
++++ b/pointcept/engines/hooks/__init__.py
+@@ -1,5 +1,6 @@
+ from .default import *
+ from .misc import *
+-from .evaluator import *
++# LiDAR-routing patch: the evaluator hooks are not imported. They need the compiled
++# pointops package, and the experts run no validation or test pass during training.
+ 
+ from .builder import build_hooks
+diff --git a/pointcept/models/__init__.py b/pointcept/models/__init__.py
+index 2f0e0f3..d88597c 100644
+--- a/pointcept/models/__init__.py
++++ b/pointcept/models/__init__.py
+@@ -3,28 +3,6 @@ from .default import DefaultSegmentor, DefaultClassifier
+ from .modules import PointModule, PointModel
+ 
+ # Backbones
++# LiDAR-routing patch: only the sparse U-Net family is imported. The other model
++# families need compiled ops (pointops, ocnn, ...) that this project does not build.
+ from .sparse_unet import *
+-from .point_transformer import *
+-from .point_transformer_v2 import *
+-from .point_transformer_v3 import *
+-from .stratified_transformer import *
+-from .spvcnn import *
+-from .octformer import *
+-from .oacnns import *
+-from .litept import *
+-
+-# from .swin3d import *
+-
+-# Semantic Segmentation
+-from .context_aware_classifier import *
+-
+-# Instance Segmentation
+-from .point_group import *
+-from .sgiformer import *
+-
+-# Pretraining
+-from .masked_scene_contrast import *
+-from .point_prompt_training import *
+-from .sonata import *
+-from .concerto import *
+-from .utonia import *
+diff --git a/pointcept/models/default.py b/pointcept/models/default.py
+index a04d1c4..2dd0b8e 100644
+--- a/pointcept/models/default.py
++++ b/pointcept/models/default.py
+@@ -1,8 +1,21 @@
+ import torch
+ import torch.nn as nn
+-import torch_scatter
+-import torch_cluster
+-from peft import LoraConfig, get_peft_model
++
++# LiDAR-routing patch: these three are only used by classes this project never
++# builds (DefaultLORASegmentorV2, DINOEnhancedSegmentor, DefaultClassifier).
++# torch_scatter and torch_cluster have no wheel for torch 2.11 + CUDA 13.
++try:
++    import torch_scatter
++except ImportError:
++    torch_scatter = None
++try:
++    import torch_cluster
++except ImportError:
++    torch_cluster = None
++try:
++    from peft import LoraConfig, get_peft_model
++except ImportError:
++    LoraConfig = get_peft_model = None
+ from collections import OrderedDict
+ 
+ from pointcept.models.losses import build_criteria

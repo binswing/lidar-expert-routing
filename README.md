@@ -12,9 +12,12 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | --- | --- |
 | Data protocol, split lists, leakage guard, split tests | done |
 | Label and metric configs | done |
+| Day-1 checks: source zip layout, class counts | done (laptop) |
+| Day-1 checks: molab disk, background process, installs | scripts written, not yet run on molab |
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | not started |
 | Metrics (`eval/metrics.py`) | not started |
-| Expert patches and trained experts | not started |
+| Expert patches | Pointcept import changes written; the rest not started |
+| Trained experts | not started |
 | Router, baselines, results | not started |
 
 No experiment has been run yet, so this repo contains no results.
@@ -139,6 +142,13 @@ What runs today:
     python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
 
 `/path/to/dataset` is the KITTI-layout folder that contains `sequences/`. Setting `SEMANTICKITTI_ROOT` to it also turns on the on-disk test.
+
+Day-1 data checks (they need `fsspec` and `aiohttp`, and the KITTI link from your own registration in the environment variable `KITTI_VELODYNE_URL` or in a git-ignored `.env` file):
+
+    python scripts/check_zips.py --labels data_odometry_labels.zip    # layout and frame counts of both zips, read remotely
+    python scripts/class_counts.py --labels data_odometry_labels.zip  # points per class, sequence and role
+
+The molab checks and the install procedure are in [scripts/molab/README.md](scripts/molab/README.md).
 
 The remaining steps are added as they are built: pack the data, train the two experts, dump their outputs, fit temperatures, train baselines and router, evaluate.
 

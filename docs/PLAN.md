@@ -109,6 +109,7 @@ Leakage rules:
 5. Data-dependent preprocessing is fitted on the training role of the model being trained: expert class weights on expert_train; router feature normalisation, class weights and temperatures on router_train.
 6. Sequence 8 is evaluated once. Range bins, the far subset, metrics and the claim are fixed here before any result exists.
 7. Known limitation: some KITTI drives may pass the same streets, so spatial overlap between sequences cannot be ruled out. This is the standard SemanticKITTI caveat; state it in the report.
+8. Known limitation (day-1 check b, 12 Nov): router_train (sequences 09, 10) has no bicyclist and no motorcyclist points, and router_dev (sequence 06) has no motorcyclist points. The splits stay as they are (§16, 13 Nov). Baseline 6b (§8) and the seen-class mIoU (§9) exist because of this; state it in the report.
 
 Label handling: raw label = lower 16 bits of each `.label` entry. Map it with the standard `learning_map` from the semantic-kitti-api config (MIT) to 0-19, where 0 = unlabeled and ignored. Train ids are 0-18; ignore index 255.
 
@@ -177,7 +178,8 @@ Decision rule: `mean(router) − mean(stacking) > max(range_router, range_stacki
 **Secondary results** (always reported, never promoted to the headline):
 - (S1) mIoU on points ≥ 30 m;
 - (S2) ECE (15 bins), NLL and Brier, before and after post-hoc calibration;
-- (S3) the mIoU drop when half of the 64 laser rows are removed at test time.
+- (S3) the mIoU drop when half of the 64 laser rows are removed at test time;
+- (S4, added 13 Nov, §16) mIoU over the 17 classes that have points in router_train, shown beside the 19-class mIoU for every method.
 
 **Gate 1, Sun 22 Nov** (router_dev). Report each expert, mean of probabilities, mean of log-probabilities, the oracle ceiling and a one-seed stacking run.
 - Continue if oracle − best single ≥ about 3 mIoU **and** averaging or stacking beats the best single expert.
@@ -230,6 +232,7 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
 4. **Class-wise static weights:** `p(c) ∝ Σ_k a_kc · p_k(c)`, with a softmax over experts per class, fitted by NLL.
 5. **Global learned weights:** one softmax weight per expert, fitted by NLL.
 6. **Stacking MLP (key control):** input = both experts' log-probabilities (38 values) + **every router input**. MLP d → 128 → 128 → 19; same L_seg, optimizer, epochs and seeds as the router; parameter count reported. It has at least the router's capacity, so a router win cannot come from size.
+   - **6b, residual stacking (added 13 Nov, §16):** `logits = mean_k(logp_k) + MLP(x)`, with the same inputs, MLP shape, L_seg, optimizer, epochs and seeds as baseline 6. The MLP's last layer starts at zero, so training starts from baseline 3. Unlike baseline 6, it can still output a class that has no point in router_train (bicyclist, motorcyclist), so it is not handicapped on those classes.
 7. **AMVNet-style refinement** (Liong et al. 2020, simplified):
    - points whose two probability vectors have cosine similarity < 0.85 go to a point head; all other points use the renormalised geometric mean √(p_1 · p_2);
    - the point head sees both experts' probabilities, xyz and intensity, plus the probabilities and relative positions of 15 nearest neighbours through a shared MLP and max-pool, then a fully connected layer → 19 classes.
@@ -244,6 +247,7 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
   - mIoU = mean over classes with at least one ground-truth point in that split or bin; other classes are reported as "n/a", never 0.
 - **Range-bin mIoU:** the same, restricted to points whose 3D distance lies in [0, 10), [10, 20), [20, 30), [30, 40) or [40, ∞) m. The far subset (S1) is r ≥ 30 m.
 - **Per-class IoU** for every class.
+- **Seen-class mIoU (S4):** mIoU over the 17 classes that have at least one point in router_train (all but bicyclist and motorcyclist), with the same "n/a" rule. It shows how much of a gap between methods comes from the two classes the router side never trains on.
 - **ECE:** 15 equal-width bins on confidence (max probability) over all scored points: `Σ_b (n_b / N) · |accuracy_b − confidence_b|`.
 - **NLL:** mean `−ln p(y)`, with p clamped at ≥ 1e-12.
 - **Brier:** mean `Σ_c (p_c − 1[c = y])²`.
@@ -384,6 +388,7 @@ Tests that must exist and pass:
 | Expert outputs misaligned with points | dump-alignment test (§5.3) before any fusion work |
 | The 100 GB HF cap | compact data, fp16 outputs, final_eval outputs and neighbourhood features computed on the fly |
 | Rare classes absent from dev seq 06 | "n/a" rule, block bootstrap, and a stated limitation |
+| Bicyclist and motorcyclist absent from router_train, so plain stacking can never predict them | splits kept; residual stacking (6b) as a control that is not handicapped; seen-class mIoU (S4) beside the headline |
 | Experts too similar (Gate 1 fails) | train the weaker one longer, or swap CENet for a BEV expert |
 | Router does not beat stacking (Gate 2 fails) | honest negative result with ablations; secondary results still reported |
 | Overclaiming novelty | use the positioning below; never claim "first" |
@@ -432,5 +437,10 @@ FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exact
 | 9 Nov | Compact data format (1 cm int16 xyz) on a private HF dataset; sequences 11-21 never downloaded |
 | 9 Nov | Widen Pointcept's PointClip box; refit class weights with the upstream formulas on expert_train; no TTA; per-point fp16 log-probability outputs |
 | 9 Nov | Calibrators fitted on router_dev; calibration compared on final_eval only; per-expert temperatures fitted on router_train |
+| 13 Nov | Day-1 check (b): router_train (09, 10) has no bicyclist or motorcyclist points; router_dev (06) has no motorcyclist. Sequences 11-21 have no public labels, so no more labelled data exists. Moving sequences from expert_train was considered and rejected. **Splits kept unchanged** |
+| 13 Nov | Because of that: baseline 6b (residual stacking, §8) and secondary result S4 (seen-class mIoU, §6 and §9) added. Class weights `−ln f_c` are undefined for a class with no point in the fitting role; such a class gets weight 0, which has no effect because no target has that class |
+| 13 Nov | Pointcept pinned at commit `77f87ab` (upstream main, 2 Nov 2026). Its import chain needs more changes than §5.1 item 6 lists (table in `experts/README.md`); seven plain-Python packages added to `requirements.txt` |
+| 13 Nov | Measured from the zip listings (day-1 check a): 2,848,639,094 points in sequences 00-10. Compact data 22.79 GB; expert outputs 18.38 GB per expert; HF total 59.56 GB for two experts, 77.94 GB with a third (§3 estimated 57.8 and 75.5) |
+| OPEN, 22 Nov | Which stacking variant the primary rule (§6) compares the router with: baseline 6 as registered, or the better of 6 and 6b by mean dev mIoU. Recommendation: the better one, so the router has to beat the stronger control |
 | OPEN, 22 Nov | Neighbourhood context for router, stacking and AMVNet-style (§7) |
 | OPEN, now | Instructor's policy on AI coding assistance |

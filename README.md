@@ -41,6 +41,7 @@ Rules:
 - Preprocessing that depends on data (class weights, feature normalisation, temperatures) is fitted on the training role of the model being trained.
 - Sequence 08 is evaluated once. Sequences 11-21 (the hidden test set) are never downloaded.
 - Known limitation: different KITTI drives may pass the same streets, so some spatial overlap between sequences cannot be ruled out.
+- Known limitation: `router_train` has no bicyclist and no motorcyclist points, and `router_dev` has no motorcyclist points. The splits were kept; baseline 6b and the seen-class mIoU below exist because of this.
 
 Labels: the raw label is the lower 16 bits of each `.label` entry, mapped with the standard `learning_map` to 19 classes plus "unlabeled" (ignored). See [configs/semantickitti_classes.yaml](configs/semantickitti_classes.yaml).
 
@@ -92,6 +93,7 @@ All use the same two experts and the same splits. Learned baselines train on `ro
 4. Class-wise static weights.
 5. Global learned weights.
 6. **Stacking MLP (the key control):** sees both experts' log-probabilities plus every router input, has more capacity than the router, and uses the same loss, optimizer, epochs and seeds.
+   - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, so it can still output the two classes that `router_train` lacks.
 7. AMVNet-style refinement (simplified).
 8. Calibration baselines: global temperature scaling and depth-aware scaling (DeptS).
 
@@ -101,6 +103,7 @@ Defined in PLAN §9 and fixed in [configs/metrics.yaml](configs/metrics.yaml).
 
 - **mIoU:** one confusion matrix over all labelled points of a split; mean over the classes that have at least one ground-truth point there. Absent classes are "n/a", never 0.
 - **Range-bin mIoU:** the same on points whose 3D distance to the sensor is in 0-10, 10-20, 20-30, 30-40 or 40+ m.
+- **Seen-class mIoU:** mIoU over the 17 classes that have points in `router_train`, shown beside the 19-class number.
 - **Calibration:** ECE (15 bins), NLL, Brier.
 - **Oracle ceiling:** per point, the expert that gave the true class more probability.
 - **Cost:** parameters, added latency per frame, peak GPU memory.

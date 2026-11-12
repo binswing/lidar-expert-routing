@@ -1,0 +1,13 @@
+# molab ships torch 2.11.0+cu130. Do NOT reinstall it: the pin below is already
+# satisfied by the preinstalled build, so `uv pip install -r requirements.txt` leaves it alone.
+torch==2.11.0
+spconv-cu126==2.3.8
+numpy
+pyyaml
+pytest
+huggingface_hub
+fsspec
+aiohttp
+torch_geometric
+timm
+addict

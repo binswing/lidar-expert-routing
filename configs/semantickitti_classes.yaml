@@ -1,0 +1,68 @@
+# SemanticKITTI label handling (docs/PLAN.md §4).
+#
+# `learning_map` is copied unchanged from semantic-kitti-api,
+# config/semantic-kitti.yaml (MIT License, Copyright (c) 2019 University of Bonn).
+#
+#   raw label    = lower 16 bits of each uint32 entry in a .label file
+#   mapped label = learning_map[raw label], 0..19, where 0 = unlabeled (ignored)
+#   train id     = mapped label - 1, 0..18; unlabeled becomes ignore_index
+num_classes: 19
+ignore_index: 255
+unlabeled: 0          # mapped label of points that are never scored
+
+class_names:          # position = train id (0..18); mapped label = position + 1
+  - car
+  - bicycle
+  - motorcycle
+  - truck
+  - other-vehicle
+  - person
+  - bicyclist
+  - motorcyclist
+  - road
+  - parking
+  - sidewalk
+  - other-ground
+  - building
+  - fence
+  - vegetation
+  - trunk
+  - terrain
+  - pole
+  - traffic-sign
+
+learning_map:         # raw label -> mapped label
+  0: 0      # unlabeled
+  1: 0      # outlier -> unlabeled
+  10: 1     # car
+  11: 2     # bicycle
+  13: 5     # bus -> other-vehicle
+  15: 3     # motorcycle
+  16: 5     # on-rails -> other-vehicle
+  18: 4     # truck
+  20: 5     # other-vehicle
+  30: 6     # person
+  31: 7     # bicyclist
+  32: 8     # motorcyclist
+  40: 9     # road
+  44: 10    # parking
+  48: 11    # sidewalk
+  49: 12    # other-ground
+  50: 13    # building
+  51: 14    # fence
+  52: 0     # other-structure -> unlabeled
+  60: 9     # lane-marking -> road
+  70: 15    # vegetation
+  71: 16    # trunk
+  72: 17    # terrain
+  80: 18    # pole
+  81: 19    # traffic-sign
+  99: 0     # other-object -> unlabeled
+  252: 1    # moving-car -> car
+  253: 7    # moving-bicyclist -> bicyclist
+  254: 6    # moving-person -> person
+  255: 8    # moving-motorcyclist -> motorcyclist
+  256: 5    # moving-on-rails -> other-vehicle
+  257: 5    # moving-bus -> other-vehicle
+  258: 4    # moving-truck -> truck
+  259: 5    # moving-other-vehicle -> other-vehicle

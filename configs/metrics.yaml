@@ -1,0 +1,13 @@
+# Metric definitions (docs/PLAN.md §9). Fixed before any result exists:
+# changing a value here needs an entry in PLAN §16 first.
+num_classes: 19
+range: 3d_distance                      # r = sqrt(x^2 + y^2 + z^2), metres from the sensor
+range_bins: [0, 10, 20, 30, 40, .inf]   # bin edges in metres; each bin is [low, high)
+far: 30                                 # far subset (S1): r >= 30 m
+ece_bins: 15                            # equal-width bins on the max probability
+nll_eps: 1.0e-12                        # p is clamped at >= nll_eps before the log
+seeds: [0, 1, 2]
+miou_over: classes_present              # classes with no ground-truth point are "n/a", never 0
+bootstrap:
+  resamples: 1000
+  block_frames: 50

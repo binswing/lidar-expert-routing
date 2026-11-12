@@ -1,0 +1,436 @@
+# Final plan: per-point expert routing for multi-view LiDAR segmentation
+
+Version 2 · 9 Nov 2026 · **the single source of truth for this project.** It supersedes the kickoff doc, `plan-v2.md` and the feasibility check.
+CO3133 Deep Learning and Applications (HK252), worth 40% of the grade, **due Sun 13 Dec 2026**.
+
+Labels used below:
+- **DECISION**: fixed.
+- **DEFAULT**: a starting value, tunable on the dev split only.
+- **OPEN**: decide by the date given.
+
+To change anything in §4 or §6, first write the change and the reason into §16.
+
+---
+
+## 0. How to use this plan
+
+1. Commit this file to the repo as `docs/PLAN.md`. Every coding session reads it first.
+2. Replace the claude.ai Project instructions with the kickoff prompt in §15. The current instructions still say 10 weeks, a 24 GB GPU and nuScenes.
+3. Start from an empty repo; the first coding task builds the scaffold in §13.
+
+## 1. Verdict
+
+**Feasible in 5 weeks on molab** with this scope:
+- two experts trained from scratch: a voxel model (SpUNet, Pointcept) and a range-image model (CENet);
+- SemanticKITTI only;
+- primary claim: overall mIoU against a stacking baseline that gets the same inputs.
+
+Every hardware and software blocker checked so far has a working answer (§3).
+
+The open risk is scientific: will the router beat stacking? Gate 2 answers it on Sun 29 Nov, leaving two weeks for either outcome.
+
+Prior evidence:
+- **Fusion has room to help.** In AMVNet, on SemanticKITTI val, a range-view network scored 59.6 mIoU and a BEV network 58.9. Their geometric-mean ensemble reached 62.6 and AMVNet's learned refinement 65.2.
+- **A learned gate is not automatically better than averaging.** In LiMoE on SemanticKITTI with 1% labels, the best single representation scored 47.06, averaging 47.96 and the learned gate 47.96.
+
+## 2. What the course brief requires (and where this plan covers it)
+
+| Brief requirement | Covered by |
+| --- | --- |
+| A model-related contribution (ensemble or aggregation mechanism, changed objective) | the router and its routing objective (§7) |
+| A precisely stated strength, compared with a suitable baseline, with trade-offs | pre-registered claim (§6); baselines (§8); cost metrics (§9) |
+| Data card: source, licence, collection, counts, labels, class distribution, examples, duplicates, bias | day-1 tasks (§11) |
+| Split by related samples; fit preprocessing on training data only; checkpoints chosen on validation; test set reserved | protocol (§4) |
+| Specify weights, frozen parts, loss, optimizer, schedule, batch, epochs, stopping rule, seeds | §5, §7 |
+| Metrics, their meaning and their blind spots | §9 |
+| Experiment matrix linking comparisons to research questions; ablations; difficult cases; seeds | §10 |
+| Reproducible code: README, environment, commands, marked reuse of upstream code | §13; patches kept as files |
+| English report in LNCS: Abstract, Intro and contributions, Related work, Method, Setup, Results, Limitations, Conclusion | week 5 (§11) |
+| Submission: report PDF + code + checkpoints + configs + data-access instructions | week 5 |
+| No-gos: closed models as the solution, copying, fabricated results, test-set tuning, selective reporting | §4, §6, §16 |
+
+Rubric weights: Method 16 (problem 4, contribution 6, soundness 6), Experiment 16 (protocol 5, evidence 7, analysis 4), Presentation 8.
+
+Negative findings earn credit for sound analysis but do not establish a strength.
+
+The instructor may fund compute for 1-2 promising teams. Pitch with the Gate 1 results if they are strong.
+
+**OPEN (ask now):** the brief says "your codebase must contain your own implementation work" and only explicitly allows AI for the report's language. Ask the instructor whether AI coding assistants are allowed, and disclose their use in the report either way.
+
+## 3. Compute and storage (measured 8-9 Nov 2026 unless noted)
+
+| Item | Value |
+| --- | --- |
+| Platform | molab (marimo cloud notebooks), free, "as long as usage is reasonable" |
+| GPU | NVIDIA RTX PRO 6000 Blackwell Server Edition, 97,887 MiB, compute capability 12.0 (sm_120), driver 595.71.05; rough fp16 matmul 93 TFLOPS |
+| CPU / RAM | 20 CPUs, 160 GiB (more than molab's documented 4 CPU / 32 GB) |
+| Software | torch 2.11.0+cu130 preinstalled (sm_120 supported; **do not reinstall torch**); nvcc 13.3 (can compile CUDA extensions); packages installed with `uv pip` |
+| Sparse convolution | `spconv-cu126==2.3.8` installs and runs forward and backward correctly on sm_120 (fp32 and AMP). A toy sparse encoder on a 116,132-voxel synthetic scan: 27 ms/iter fp32, 14 ms/iter AMP after a few seconds of one-time warm-up; peak 1.2 GB |
+| Disk | real disk, not RAM: 20 GB written at about 2 GB/s and read at about 1.9 GB/s in `/tmp` and `/marimo`. Total capacity unknown (the sandbox reports a 2^63-byte placeholder), so **day-1 check: write 70 GB** |
+| Network | Hugging Face download 548 MB in 1.9 s (≈287 MB/s, unauthenticated). The KITTI Velodyne zip is 84.79 GB and the server accepts HTTP range requests (206) |
+| Session limits (molab docs) | a notebook runs at most 12 h; idle notebooks stop after 90 min; persistent `storage/` folder holds at most 1 GB and 15,000 files. The user reports an in-cell heartbeat survived a closed tab. A long **background subprocess** with no running cell is untested, so test it in week 1 |
+| Execution model | a marimo notebook runs one cell at a time. Launch training as a background subprocess logging to a file, checkpoint every epoch to HF, and resume after the 12 h cap |
+| Durable storage | private HF repos, 100 GB free private tier. Budget (computed): compact data 22.3 GB + fp16 expert outputs for router_train and dev (2 × 17.7 GB) = **57.8 GB**; 75.5 GB with a third expert. Final-eval outputs (18.6 GB per expert) are generated on the fly, never stored |
+| Code | GitHub `binswing/LiDAR_seg_test`. Link GitHub to Claude under claude.ai Settings → Connectors |
+
+Planned HF repos (all private until submission):
+- `<hf_user>/semantickitti-compact` (dataset)
+- `<hf_user>/lidar-routing-outputs` (dataset: expert log-probabilities)
+- `<hf_user>/lidar-routing-checkpoints` (model)
+
+Keep the HF token as a molab secret, never in chat or code.
+
+## 4. Data protocol (DECISION)
+
+SemanticKITTI is 64-beam Velodyne HDL-64E scans from KITTI odometry drives, with a semantic label for every point. Sequences 00-10 are labelled; 11-21 are the hidden test set and are never used.
+
+Licence: CC BY-NC-SA (non-commercial). Cite the SemanticKITTI paper (Behley et al., ICCV 2019) and KITTI (Geiger et al., CVPR 2012).
+
+Frames per sequence:
+
+| Seq | 00 | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 | 09 | 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frames | 4541 | 1101 | 4661 | 801 | 271 | 2761 | 1101 | 1101 | 4071 | 1591 | 1201 |
+
+Cross-checks: sequences 0-7 + 9-10 = 19,130 frames (published train size); sequence 8 = 4,071 (published val size).
+
+| Role | Sequences | Frames | Used for |
+| --- | --- | ---: | --- |
+| expert_train | 0, 1, 2, 3, 4, 5, 7 | 15,237 | training the two experts |
+| router_train | 9, 10 | 2,792 | training the router and every learned baseline; fitting per-expert temperatures |
+| router_dev | 6 | 1,101 | hyperparameters, both gates, fitting post-hoc calibrators |
+| final_eval | 8 | 4,071 | **one** evaluation of every method after everything is frozen |
+
+Leakage rules:
+1. Roles are whole sequences (drives), so consecutive near-duplicate frames never cross roles.
+2. The router side never sees expert_train frames; a code guard raises if one appears.
+3. **No public checkpoints.** All public SemanticKITTI checkpoints train on sequences 0-7, 9 and 10, which include our router and dev sequences.
+4. Experts use a fixed schedule, keep the **last** epoch, and run **no validation or test pass during training**. The upstream defaults select the "best" model on sequence 8 and run a final test on it; both are turned off.
+5. Data-dependent preprocessing is fitted on the training role of the model being trained: expert class weights on expert_train; router feature normalisation, class weights and temperatures on router_train.
+6. Sequence 8 is evaluated once. Range bins, the far subset, metrics and the claim are fixed here before any result exists.
+7. Known limitation: some KITTI drives may pass the same streets, so spatial overlap between sequences cannot be ruled out. This is the standard SemanticKITTI caveat; state it in the report.
+
+Label handling: raw label = lower 16 bits of each `.label` entry. Map it with the standard `learning_map` from the semantic-kitti-api config (MIT) to 0-19, where 0 = unlabeled and ignored. Train ids are 0-18; ignore index 255.
+
+The 19 classes: car, bicycle, motorcycle, truck, other-vehicle, person, bicyclist, motorcyclist, road, parking, sidewalk, other-ground, building, fence, vegetation, trunk, terrain, pole, traffic-sign.
+
+## 5. Experts
+
+### 5.1 Expert 1: voxel model (SpUNet, Pointcept `configs/semantic_kitti/semseg-spunet-v1m1-0-base.py`)
+
+A sparse 3D convolutional U-Net on 5 cm voxels. Upstream recipe:
+- Model: SpUNet-v1m1 on input features xyz + intensity (4 channels); channels (32, 64, 128, 256, 256, 128, 96, 96); layers (2, 3, 4, 6, 2, 2, 2, 2); grid 0.05 m.
+- Training: batch 12; 50 epochs; AdamW lr 0.002, weight decay 0.005; OneCycleLR (pct_start 0.04, cosine, div_factor 10, final_div_factor 100); AMP; mix_prob 0.8.
+- Augmentation: z-rotation, scale 0.9-1.1, flip, jitter (σ 0.005, clip 0.02).
+- Loss: class-weighted cross-entropy.
+- Test time: 4 rotations (0°, 90°, 180°, 270°).
+
+Required changes (each kept as a patch file):
+1. **Split:** train on expert_train only (Pointcept hard-codes `split2seq` in `pointcept/datasets/semantic_kitti.py`).
+2. **DECISION, widen the PointClip box.** Upstream clamps every coordinate into x, y ∈ [−35.2, 35.2] m and z ∈ [−4, 2] m in both training and testing. Points outside are not dropped: they are squashed onto the box faces. That blinds the voxel expert beyond about 35 m and on anything more than about 3.7 m above the ground (the sensor is about 1.7 m up), which would hand the router an artificial far-range win. Set the box beyond the sensor range, e.g. (−100, −100, −10, 100, 100, 10), and **assert that no labelled point in expert_train is clamped.** Note the deviation in the report.
+3. **No validation, no test on seq 08, last checkpoint:**
+   - `evaluate=False`;
+   - remove the default `PreciseEvaluator` hook, which runs a full test on the val split (seq 08) after training;
+   - save a checkpoint every epoch to HF, with resume support for the 12 h cap.
+4. **Class weights refit on expert_train:** upstream weights equal `−ln(f_c)`, where f_c is the class frequency among labelled points. This reproduces the hard-coded list to within 1.5% (fitted scale 1.009). Recompute f_c on expert_train with the same formula.
+5. **Test time:** no test-time augmentation; save per-point **fp16 log-probabilities (N × 19) in the original scan point order** instead of the argmax.
+6. **Imports:** `pointcept/models/__init__.py` hard-imports every model family, some of which need compiled ops (pointops etc.); trim it to SpUNet. `pointcept/datasets/utils.py` hard-imports `torch_scatter.scatter_min` (PyPI has only a source build). Replace it with `torch.Tensor.scatter_reduce(..., reduce="amin")`, or build torch_scatter with nvcc.
+7. **Batch 12 on one GPU:** expected to fit in 96 GB; the timing run confirms it. Keep the learning rate, since the total batch is unchanged.
+
+Compute estimate: MMDetection3D's MinkUNet34 (spconv, AMP, 36 epochs) took 16 A100-hours for 68.3 val mIoU, about 12.7 A100-hours on our split. Pointcept's recipe runs 50 epochs. Expect one to two 12 h molab sessions (an estimate). **The week-1 one-epoch timing run decides.** If the projected time exceeds 24 h, propose fewer epochs and ask before running.
+
+### 5.2 Expert 2: range-image model (CENet, `github.com/huixiancheng/CENet`)
+
+The scan is unrolled into a 64 × 2048 image, one pixel per laser direction (vertical field of view +3° to −25°), and segmented with a 2D CNN. Upstream recipe:
+- Model: ResNet-34-style backbone ("res" pipeline), Hardswish activations, 3 auxiliary heads.
+- Loss: class-weighted cross-entropy (`w = 1/(f_c + 0.001)`) + 1.5 × Lovász-Softmax + boundary loss, on the main output and on each auxiliary head (auxiliary weight 1.0).
+- Optimizer: SGD, momentum 0.9, weight decay 1e-4, batch 6.
+- Three-stage curriculum, each stage with a cosine lr from 0.01 to 1e-4 and 1 warm-up epoch:
+  - 64 × 512 for 100 epochs (`senet-512.yml`);
+  - 64 × 1024 for 30 epochs (`senet-1024p.yml`);
+  - 64 × 2048 for 30 epochs (`senet-2048p.yml`).
+- Post-processing: KNN label voting (k = 7).
+
+Required changes (patch file):
+1. **Split:** train = expert_train; disable the per-epoch validation and `_valid_best` saving; stages 2 and 3 initialise from the previous stage's **last** checkpoint (upstream loads `SENet_valid_best`).
+2. **Class weights:** recompute the `content` frequencies on expert_train.
+3. **Compatibility:** `np.float` → `np.float32` in `common/laserscan.py` (this is on the training path and crashes on NumPy ≥ 1.24); `torch.load(..., weights_only=False)`.
+4. **Per-point probabilities:** upstream outputs only labels (argmax then KNN vote). Replace with a soft KNN that averages the softmax of the k = 7 nearest pixels, using the upstream KNN search window and range cutoff, so every point gets its own distribution. Points that share a pixel with a closer point would otherwise inherit that point's prediction.
+5. **Extra router feature:** a per-point `lost_pixel` flag, set when a closer point occupies the point's pixel.
+6. **Output:** fp16 log-probabilities (N × 19) in the original scan point order.
+
+Compute: the CENet paper trained on a single RTX 3060/3090; time per epoch is unknown, so the week-1 timing run measures it.
+
+### 5.3 Expert outputs (DECISION)
+
+- One file per frame per expert: `logp` fp16, shape (N, 19), the log of the expert's per-point class distribution, in original `.bin` point order. Log-probabilities equal logits up to a per-point constant, so `softmax(logp / T)` behaves like temperature-scaled logits.
+- Stored for router_train and router_dev only (35.5 GB for 2 experts). Final_eval outputs are generated in the final-evaluation session and not stored.
+- **Alignment test:** both experts' N equals the scan's point count, and each expert's argmax accuracy against the labels is far above chance on 10 sample frames.
+- One expert seed each, because of cost. Expert variance is not measured; state this as a limitation.
+
+## 6. Pre-registered claim and gates (DECISION, fixed 9 Nov 2026)
+
+**Primary claim:** the router's overall 19-class mIoU beats the stacking baseline (same experts, same inputs) on router_dev and on final_eval.
+
+Decision rule: `mean(router) − mean(stacking) > max(range_router, range_stacking)`, where `range` = max − min over seeds {0, 1, 2}.
+
+**Secondary results** (always reported, never promoted to the headline):
+- (S1) mIoU on points ≥ 30 m;
+- (S2) ECE (15 bins), NLL and Brier, before and after post-hoc calibration;
+- (S3) the mIoU drop when half of the 64 laser rows are removed at test time.
+
+**Gate 1, Sun 22 Nov** (router_dev). Report each expert, mean of probabilities, mean of log-probabilities, the oracle ceiling and a one-seed stacking run.
+- Continue if oracle − best single ≥ about 3 mIoU **and** averaging or stacking beats the best single expert.
+- Otherwise train the weaker expert longer, or swap CENet for a BEV expert.
+
+**Gate 2, Sun 29 Nov** (router_dev): apply the primary rule.
+- If it fails, the report becomes an honest negative result with full ablations, and final_eval still runs once for all methods.
+- Do not switch the headline to a secondary metric.
+
+## 7. Router (the contribution)
+
+Fused prediction for point i, over experts k = 1..K (K = 2):
+
+    p_i(c) = Σ_k w_ik · softmax(logp_ik / T_k)_c,   w_i = softmax(g(s_i))
+
+**Inputs s_i** (each z-scored with statistics fitted on router_train):
+- per expert: max probability, entropy, top-1 minus top-2 margin (all on `softmax(logp/T_k)`);
+- pair: argmax disagreement (0/1) and Jensen-Shannon divergence between the two distributions;
+- geometry: range r = √(x² + y² + z²); elevation angle atan2(z, √(x² + y²)); intensity; local density = ln(1 + number of points in the same 0.5 m voxel) (DEFAULT);
+- range expert: `lost_pixel` flag.
+
+**Model g:** MLP d → 64 → 64 → K with ReLU (DEFAULT, about 5k parameters).
+
+**Per-expert temperatures T_k:** fitted on router_train by NLL (LBFGS) with the experts frozen, then fixed during router training.
+
+**Loss:** `L = L_seg + λ_r · L_route + λ_b · L_bal`
+- `L_seg`: class-weighted cross-entropy on `ln p_i` (weights `−ln f_c` from router_train) plus Lovász-Softmax on `p_i`, per frame.
+- `L_route = KL(q_i ‖ w_i)`, with detached targets `q_ik ∝ softmax(logp_ik/T_k)_{y_i}^{1/τ}`. These route towards the expert that gave the true class more probability, and are near-uniform when the experts tie. Unlabeled points are skipped.
+- `L_bal = Σ_b max(0, h_floor − H(mean_{i∈b} w_i))` over the 5 range bins, with `h_floor = 0.5 · ln K` (DEFAULT) and `λ_b = 0.1` (DEFAULT). This stops the router collapsing onto one expert inside a distance band.
+
+**Training (DEFAULT):** AdamW lr 1e-3, weight decay 1e-4, cosine schedule, 20 epochs over router_train, 4 whole frames per batch, last epoch kept, seeds 0, 1, 2.
+
+**Grid on router_dev:** λ_r ∈ {0.1, 0.5, 1} × τ ∈ {0.25, 1} = 6 configurations × 3 seeds = 18 runs. Choose the configuration with the best mean dev mIoU.
+
+**Post-hoc calibration head** (after the router is frozen):
+
+    T(r, density) = softplus(MLP 2 → 16 → 1) + 0.05,   p_cal ∝ p^(1/T)
+
+Fitted by NLL on router_dev (optionally plus a soft-binned ECE penalty). It preserves the argmax, so it never changes mIoU.
+
+**OPEN (decide by Sun 22 Nov): neighbourhood context.** AMVNet's head uses 15 nearest neighbours; our router is per-point. Recommendation: add the mean and max of each expert's probabilities over the 15 nearest neighbours as an optional input, given **equally** to the router, stacking and AMVNet-style baselines, with "per-point vs neighbourhood" as an ablation. Compute it on the GPU on the fly; storing it would break the 100 GB budget.
+
+## 8. Baselines (same experts, same splits)
+
+Learned baselines train on router_train, are tuned on router_dev, and run 3 seeds.
+
+1. **Single expert** (voxel, range).
+2. **Mean of probabilities.**
+3. **Mean of log-probabilities** (equivalent to mean of logits).
+4. **Class-wise static weights:** `p(c) ∝ Σ_k a_kc · p_k(c)`, with a softmax over experts per class, fitted by NLL.
+5. **Global learned weights:** one softmax weight per expert, fitted by NLL.
+6. **Stacking MLP (key control):** input = both experts' log-probabilities (38 values) + **every router input**. MLP d → 128 → 128 → 19; same L_seg, optimizer, epochs and seeds as the router; parameter count reported. It has at least the router's capacity, so a router win cannot come from size.
+7. **AMVNet-style refinement** (Liong et al. 2020, simplified):
+   - points whose two probability vectors have cosine similarity < 0.85 go to a point head; all other points use the renormalised geometric mean √(p_1 · p_2);
+   - the point head sees both experts' probabilities, xyz and intensity, plus the probabilities and relative positions of 15 nearest neighbours through a shared MLP and max-pool, then a fully connected layer → 19 classes.
+8. **Calibration baselines** (post-hoc, fitted on router_dev, applied to every method): global temperature scaling; DeptS depth-aware scaling, re-implemented from Calib3D's `calib_model.py` (Apache-2.0, credited; its own ECE default is 10 bins, so use our metric code with 15 bins for every method).
+9. **RPVNet:** a quoted published number only. It is not comparable (different training data, joint training).
+
+## 9. Metrics (exact definitions; all in our own `eval/` code)
+
+- **Points scored:** every point whose mapped label ≠ 0. The prediction is the argmax of the method's distribution.
+- **mIoU:** accumulate one confusion matrix over all points of the split, not per-frame averages.
+  - `IoU_c = TP / (TP + FP + FN)`.
+  - mIoU = mean over classes with at least one ground-truth point in that split or bin; other classes are reported as "n/a", never 0.
+- **Range-bin mIoU:** the same, restricted to points whose 3D distance lies in [0, 10), [10, 20), [20, 30), [30, 40) or [40, ∞) m. The far subset (S1) is r ≥ 30 m.
+- **Per-class IoU** for every class.
+- **ECE:** 15 equal-width bins on confidence (max probability) over all scored points: `Σ_b (n_b / N) · |accuracy_b − confidence_b|`.
+- **NLL:** mean `−ln p(y)`, with p clamped at ≥ 1e-12.
+- **Brier:** mean `Σ_c (p_c − 1[c = y])²`.
+- **Oracle ceiling:** per point, take the expert with the larger `p_k(y)` and score its argmax. Also report the "either expert right" upper bound.
+- **Gap closed:** `(mIoU_method − mIoU_best_single) / (mIoU_oracle − mIoU_best_single)`.
+- **Seeds:** mean and range over seeds 0, 1, 2.
+- **Block bootstrap** (secondary): 1,000 resamples of contiguous 50-frame blocks, giving a 95% CI for router − stacking mIoU.
+- **Cost:** router and baseline parameter counts; added latency per frame on the molab GPU (batch 1, median of 100 frames after 10 warm-up frames, with and without the experts); peak GPU memory.
+- **Calibration comparisons happen on final_eval only**, because calibrators are fitted on router_dev.
+- **Blind spots to discuss in the report:** mIoU weights rare classes like common ones; per-point scores ignore object-level errors; ECE depends on the binning; one expert seed.
+
+## 10. Experiment matrix
+
+| RQ | Question | Comparison | Split | Metrics |
+| --- | --- | --- | --- | --- |
+| RQ1 (primary) | Does routing beat fixed and learned fusion? | router vs baselines 1-7 | dev (Gate 2), final_eval (once) | mIoU, per-class IoU, gap closed, bootstrap CI |
+| RQ2 | Which parts matter? | router without L_route (λ_r = 0); without L_bal; without geometry inputs; without uncertainty inputs; T_k = 1; τ sweep; per-point vs neighbourhood | dev | mIoU, 3 seeds |
+| RQ3 | Where does routing help or hurt? | all methods by range bin and class; mean routing weight vs range per class | final_eval | range-bin mIoU, per-class IoU, plots |
+| RQ4 | Is the fused output well calibrated? | every method before and after global temperature, DeptS and our calibration head | final_eval | ECE, NLL, Brier, reliability diagrams |
+| RQ5 | Robust to a sparser sensor? | half of the 64 laser rows removed (rows assigned by elevation angle over +3° to −25°); experts re-run, nothing retrained | final_eval | mIoU drop vs full input |
+| RQ6 | What does it cost? | router vs stacking vs AMVNet-style | molab GPU | parameters, latency, memory |
+
+## 11. Schedule (Mon 9 Nov to Sun 13 Dec)
+
+**Week 1, 9-15 Nov: setup, data, code, timing**
+- **Day 1, setup:**
+  - link GitHub; HF account, token as a molab secret, create the three repos;
+  - scaffold the repo (§13) with split tests; commit `docs/PLAN.md`.
+- **Day 1, checks:**
+  - (a) list the members of both zips to confirm paths (expected `dataset/sequences/SS/velodyne/NNNNNN.bin` and `.../labels/NNNNNN.label`);
+  - (b) class counts per sequence from the 179 MB label zip, flagging any class absent from seq 06 or from 09-10. This feeds the data card: source, licence, collection, counts, class distribution, example scans, near-duplicate consecutive frames, city-only bias;
+  - (c) a 70 GB disk test;
+  - (d) a background-subprocess survival test (no running cell, tab closed, more than 2 h);
+  - (e) install check: spconv, torch_geometric, timm, addict; Pointcept imports after trimming.
+- **Days 2-3:**
+  - data pipeline (§12): pilot on seq 04, verify restored frames against the originals, then sequences 00-10 to HF; the on-disk split test passes;
+  - `eval/` metrics with tests on dummy outputs.
+- **Days 3-4:** expert patches (§5); dump-alignment test on 10 frames.
+- **Fri 13 Nov:** one-epoch timing run for each expert, then propose full schedules. **Ask before the long runs.**
+- **Weekend:** voxel expert full run, checkpointing every epoch. If molab allows a second GPU notebook, start CENet stage 1 in parallel.
+- **Reading:** RPVNet and AMVNet in full (RPVNet's comparison against plain ensembles is needed for related work).
+
+**Week 2, 16-22 Nov: experts and Gate 1**
+- Finish both experts; dump router_train and router_dev outputs to HF; fit T_k.
+- Baselines 1-3 + oracle + a one-seed stacking run → **Gate 1, Sun 22 Nov.**
+- Decide the OPEN neighbourhood question.
+- If strong, pitch the instructor for compute support.
+
+**Week 3, 23-29 Nov: router and Gate 2**
+- Baselines 4-8; router grid (18 runs); ablation code ready.
+- **Gate 2, Sun 29 Nov.**
+
+**Week 4, 30 Nov-6 Dec: results locked**
+- Freeze every configuration.
+- **final_eval once** for all methods (Mon-Tue).
+- RQ2 ablations on dev; RQ4 calibration; RQ5 sparse input; RQ6 cost.
+- Error analysis and figures: routing weight vs range, reliability diagrams, qualitative scans (successes and failures).
+
+**Week 5, 7-13 Dec: report and submission**
+- LNCS report on Overleaf.
+- README with reproduction order.
+- Release checkpoints (make the checkpoint repo public under NC terms, or give the grader access); the data repo stays private.
+- AI-use disclosure.
+- **Submit Sun 13 Dec.**
+
+**If time slips, cut in this order:** RQ5 → neighbourhood ablation → class-wise static weights → fewer grid points (fix τ = 0.25). Never cut stacking, the seeds or the single final evaluation.
+
+## 12. Data pipeline (KITTI → Hugging Face)
+
+1. Register at cvlibs.net (KITTI) and accept the terms. Use the Velodyne download link (`data_odometry_velodyne.zip`) and the SemanticKITTI labels (`data_odometry_labels.zip`, 179 MB, from semantic-kitti.org). The calibration zip is not needed (LiDAR only, single scans).
+2. On molab, open the 84.79 GB zip **remotely with HTTP range requests** (e.g. fsspec HTTP file + `zipfile`), and read only members of sequences 00-10 (about half the archive). Nothing is downloaded beyond those members.
+3. Compact format (DECISION):
+   - int16 xyz in centimetres (1 cm, far finer than the 5 cm voxels); assert |coordinate| < 327 m;
+   - uint8 intensity = round(255 · remission);
+   - uint8 mapped label 0-19;
+   - stored as per-sequence shards of up to 500 frames (`.npz` with the arrays plus per-frame offsets, frame ids and point counts);
+   - 54 shards, 22.3 GB.
+4. Verify:
+   - restored point counts equal the originals for every frame;
+   - maximum xyz error ≤ 0.5 cm on the sequence 04 pilot;
+   - labels identical after mapping.
+5. Upload to `<hf_user>/semantickitti-compact` (private).
+6. A per-session restore script writes KITTI layout (`dataset/sequences/SS/velodyne/*.bin` float32 x, y, z, remission and `labels/*.label` uint32) to local disk for the upstream code. If the day-1 disk test fails at 70 GB, use an in-RAM loader instead (160 GiB RAM holds the 22 GB set).
+
+## 13. Repository blueprint (build from scratch)
+
+```
+docs/PLAN.md                          this file
+README.md                             protocol, claim, method, baselines, metrics, gates, compute, data access, reuse table, how to reproduce
+pytest.ini                            pythonpath = . ; testpaths = tests
+requirements.txt                      torch==2.11.0 (preinstalled), spconv-cu126==2.3.8, numpy, pyyaml, pytest, huggingface_hub, fsspec, aiohttp, torch_geometric, timm, addict
+.gitignore                            results/*, data/raw|packed|dumps, *.bin *.label *.npy *.npz *.pth *.pt *.ckpt *.safetensors *.zip, .env, *token*
+configs/semantickitti_classes.yaml    learning_map (semantic-kitti-api, MIT), 19 class names, ignore_index 255
+configs/metrics.yaml                  num_classes 19, range_bins [0,10,20,30,40,inf] (3D distance), far 30, ece_bins 15, seeds [0,1,2], miou_over classes_present
+data/splits/semantickitti.yaml        §4 table: frames_per_sequence, roles → sequences + expected_frames, unused 11-21
+data/splits/semantickitti_<role>.txt  one "SS/NNNNNN" per line (23,201 lines in total)
+protocol/splits.py                    frames(role), sequences(role), role_of(seq), check_not_expert(frames) → raises ProtocolError, check_on_disk(root, role)
+scripts/make_splits.py                writes the lists; --check fails on drift; --root also checks scans and labels on disk
+scripts/pack_data.py, restore_data.py §12
+scripts/molab/                        environment probes (record the hardware)
+experts/pointcept.patch, cenet.patch, README.md (what changed and why)
+router/                               features, temperature fitting, router, baselines, losses, training
+eval/metrics.py                       §9
+tests/test_splits.py, test_metrics.py, test_dumps.py
+results/                              git-ignored; every reported number is produced here by a script
+```
+
+Tests that must exist and pass:
+- **Splits:**
+  - roles disjoint by sequence and by frame;
+  - the union of roles is exactly 00-10;
+  - frame counts 15,237 / 2,792 / 1,101 / 4,071, and 19,130 for the standard train set;
+  - checked-in lists match the YAML;
+  - router-side roles hold no expert frames, and the guard raises on an injected `07/000000`;
+  - on-disk counts when `SEMANTICKITTI_ROOT` is set.
+  - **Mutation check:** moving sequence 7 into router_train must make the suite fail (verified in the planning session: 6 tests failed).
+- **Metrics:**
+  - perfect one-hot predictions give mIoU 1, ECE 0 and NLL 0;
+  - a hand-computed 3-class confusion example;
+  - an absent class gives "n/a";
+  - a known ECE example;
+  - a uniform distribution gives Brier 1 − 1/19;
+  - the oracle is ≥ each expert;
+  - range binning by 3D distance.
+- **Dumps:** N matches the scan; finite values; `exp(logp)` rows sum to 1 ± 1e-3; the sample argmax accuracy is sane.
+
+## 14. Risks and fallbacks
+
+| Risk | Fallback |
+| --- | --- |
+| An expert trains slower than estimated | the timing run decides; fewer epochs or a smaller SpUNet (ask first) |
+| molab 12 h cap, fair use, availability | checkpoint every epoch to HF and resume; backups: the instructor's compute offer or another free GPU service |
+| A background job dies when no cell is running | keep a cell running (the heartbeat pattern survived), or split jobs into sessions under 12 h |
+| Disk smaller than about 70 GB | in-RAM loader from the compact shards |
+| Dependency breakage (torch 2.11, NumPy ≥ 1.24) | the patches in §5; build torch_scatter with nvcc 13.3 |
+| PointClip clamping (§5.1 item 2) | widened box plus an assertion that no point is clamped |
+| Upstream evaluation touching seq 08 | `evaluate=False`, no `PreciseEvaluator`, CENet validation off (§5) |
+| Expert outputs misaligned with points | dump-alignment test (§5.3) before any fusion work |
+| The 100 GB HF cap | compact data, fp16 outputs, final_eval outputs and neighbourhood features computed on the fly |
+| Rare classes absent from dev seq 06 | "n/a" rule, block bootstrap, and a stated limitation |
+| Experts too similar (Gate 1 fails) | train the weaker one longer, or swap CENet for a BEV expert |
+| Router does not beat stacking (Gate 2 fails) | honest negative result with ablations; secondary results still reported |
+| Overclaiming novelty | use the positioning below; never claim "first" |
+| AI coding policy | ask the instructor; disclose |
+
+### Positioning against prior work (for Intro and Related work)
+
+- **AMVNet** (Liong et al., arXiv 2012.04934):
+  - late fusion of independently trained range-view and BEV networks;
+  - only points where they disagree (cosine similarity < 0.85, about 10% on SemanticKITTI) get a point head that uses scores, xyz, intensity and 15-neighbour context; others use the geometric mean;
+  - SemanticKITTI val: RV 59.6, BEV 58.9, ensemble 62.6, AMVNet 65.2;
+  - no calibration and no oracle analysis.
+- **LiMoE** (Xu et al., arXiv 2501.04004): a per-point softmax gate over the logits of range, voxel and point backbones, which are fine-tuned, in a pretraining paper. It has no routing or balance loss, range is not a gate input, and SemanticKITTI is reported only at 1% labels, where averaging tied the gate.
+- **RPVNet** (Xu et al., ICCV 2021): gated fusion of range, point and voxel *features* inside one jointly trained network.
+- **Calib3D / DeptS** (Kong et al., arXiv 2403.17010): depth-aware temperature scaling for single 3D models; our calibration baseline.
+- **Point-MoE** (Chen et al., arXiv 2505.23926): mixture-of-experts layers inside one backbone, for multi-dataset training.
+- **Our contribution:** an explicit routing objective (oracle-target KL plus a per-range-bin balance term) for soft late fusion of frozen heterogeneous LiDAR experts, conditioned on range and density. It is trained on sequences the experts never saw and evaluated with oracle-gap and calibration analysis.
+- **Do not claim:** "first LiDAR mixture of experts", "first late fusion", or frozen experts as a difference from AMVNet.
+
+## 15. Kickoff prompt for Claude Code (paste as Project instructions or first message)
+
+```text
+You are my research engineer for a CO3133 Deep Learning project, due Sun 13 Dec 2026 (English LNCS report + code + checkpoints). The full plan is docs/PLAN.md: read it before every task and follow it; it overrides anything else. Work step by step, stop after each task and show me what you did, ask before downloading large data or starting any run longer than about 1 hour, and never invent results: every number must come from a script you ran. Be concise and briefly explain LiDAR/ML terms the first time (I am new to LiDAR). Never change the data protocol, the pre-registered claim or the metric definitions without asking me and logging the change in PLAN.md §16.
+
+PROJECT: per-point expert routing for LiDAR semantic segmentation on SemanticKITTI. Two frozen experts trained from scratch: SpUNet (voxel, Pointcept) and CENet (range image). A small router outputs per-point weights over the experts, trained with L_seg + lambda_r KL(q||w) + lambda_b per-range-bin balance loss (PLAN §7).
+
+PROTOCOL: experts train on seqs 0-5,7 (15,237 frames); router trains on 9,10 (2,792); dev = 6 (1,101); final eval = 8 (4,071), used once. No public checkpoints. Experts: fixed schedule, last epoch, no validation or test pass during training. Preprocessing fitted on the training role only. Range = 3D distance; bins 0-10,10-20,20-30,30-40,40+ m.
+
+CLAIM: primary = overall 19-class mIoU, router vs stacking with identical inputs; win if mean difference > max seed range (3 seeds). Gate 1 Sun 22 Nov, Gate 2 Sun 29 Nov (PLAN §6).
+
+MUST-KNOW FIXES: widen Pointcept's PointClip (upstream clamps points to +-35.2 m and z in [-4, 2] m) and assert nothing is clamped; Pointcept evaluate=False and remove the PreciseEvaluator hook (it tests on seq 08); CENet validation off and later stages load the last checkpoint; refit class weights on expert_train (Pointcept: -ln f; CENet: 1/(f+0.001)); no TTA; dump fp16 log-probabilities per point in original point order (CENet via soft KNN plus a lost_pixel flag); CENet np.float -> np.float32 and torch.load(weights_only=False); trim Pointcept model imports and replace torch_scatter.scatter_min.
+
+ENVIRONMENT: molab, RTX PRO 6000 Blackwell 96 GB (sm_120), 20 CPUs, 160 GiB RAM, torch 2.11.0+cu130 preinstalled (do not reinstall), nvcc 13.3, spconv-cu126 2.3.8 verified. Sessions max 12 h; only 1 GB persists, so data, outputs and checkpoints live in private Hugging Face repos (100 GB; budget about 58 GB); HF token in molab secrets. Run long jobs as background subprocesses with per-epoch checkpoints and resume. Code: GitHub binswing/LiDAR_seg_test.
+
+FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exactly as in PLAN §13; (2) day-1 checks (a)-(e); (3) data pipeline pilot on seq 04, then seqs 00-10 to HF; (4) eval metrics with tests; (5) expert patches and the dump-alignment test; (6) one-epoch timing run per expert, then propose full schedules and wait for my OK.
+```
+
+## 16. Decisions and change log
+
+| Date | Decision |
+| --- | --- |
+| 8 Nov | Fixes from the feasibility check approved; nuScenes dropped; no public checkpoints; third expert only if time allows (BEV or Cylinder3D preferred over PTv3, which has no SemanticKITTI config in Pointcept) |
+| 9 Nov | Primary claim = overall mIoU vs stacking; secondary S1-S3 always reported |
+| 9 Nov | Gates: Gate 1 Sun 22 Nov, Gate 2 Sun 29 Nov; final_eval once in the week of 30 Nov; submission Sun 13 Dec |
+| 9 Nov | Range = 3D distance; absent classes = n/a; experts run no validation or test pass during training; upstream changes only via patch files |
+| 9 Nov | Compact data format (1 cm int16 xyz) on a private HF dataset; sequences 11-21 never downloaded |
+| 9 Nov | Widen Pointcept's PointClip box; refit class weights with the upstream formulas on expert_train; no TTA; per-point fp16 log-probability outputs |
+| 9 Nov | Calibrators fitted on router_dev; calibration compared on final_eval only; per-expert temperatures fitted on router_train |
+| OPEN, 22 Nov | Neighbourhood context for router, stacking and AMVNet-style (§7) |
+| OPEN, now | Instructor's policy on AI coding assistance |

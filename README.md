@@ -1,0 +1,156 @@
+# Per-point expert routing for LiDAR semantic segmentation
+
+Course project for CO3133 Deep Learning and Applications (HK252), due 13 Dec 2026.
+
+A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser sensor on a car. Semantic segmentation gives every point a class (car, road, person, ...). We train two segmentation networks ("experts") that see the scan in different ways, freeze them, and train a small **router** that decides, for each point, how much to trust each expert. The question is whether this routing beats simpler ways of combining the same two experts.
+
+The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). This README is a summary; where they differ, the plan wins.
+
+## Status (12 Nov 2026)
+
+| Part | State |
+| --- | --- |
+| Data protocol, split lists, leakage guard, split tests | done |
+| Label and metric configs | done |
+| Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | not started |
+| Metrics (`eval/metrics.py`) | not started |
+| Expert patches and trained experts | not started |
+| Router, baselines, results | not started |
+
+No experiment has been run yet, so this repo contains no results.
+
+## Data protocol
+
+Dataset: SemanticKITTI, sequences 00-10 (the labelled ones). Each sequence is one drive. Roles are whole sequences, so near-identical consecutive frames never end up in two roles.
+
+| Role | Sequences | Frames | Used for |
+| --- | --- | ---: | --- |
+| `expert_train` | 00, 01, 02, 03, 04, 05, 07 | 15,237 | training the two experts |
+| `router_train` | 09, 10 | 2,792 | training the router and every learned baseline; fitting per-expert temperatures |
+| `router_dev` | 06 | 1,101 | hyperparameters, both gates, fitting post-hoc calibrators |
+| `final_eval` | 08 | 4,071 | one evaluation of every method after everything is frozen |
+
+Rules:
+
+- The router side never sees a frame the experts trained on. `protocol.splits.check_not_expert` raises if one appears.
+- No public checkpoints. They are all trained on sequences that include our router and dev sequences.
+- Experts train on a fixed schedule, keep the last epoch, and run no validation or test pass during training.
+- Preprocessing that depends on data (class weights, feature normalisation, temperatures) is fitted on the training role of the model being trained.
+- Sequence 08 is evaluated once. Sequences 11-21 (the hidden test set) are never downloaded.
+- Known limitation: different KITTI drives may pass the same streets, so some spatial overlap between sequences cannot be ruled out.
+
+Labels: the raw label is the lower 16 bits of each `.label` entry, mapped with the standard `learning_map` to 19 classes plus "unlabeled" (ignored). See [configs/semantickitti_classes.yaml](configs/semantickitti_classes.yaml).
+
+## Pre-registered claim (fixed 9 Nov 2026)
+
+**Primary claim:** the router's overall 19-class mIoU beats the stacking baseline, which uses the same experts and the same inputs, on `router_dev` and on `final_eval`.
+
+Decision rule, over seeds 0, 1, 2:
+
+    mean(router) − mean(stacking) > max(range(router), range(stacking)),   range = max − min over seeds
+
+Secondary results are always reported and never promoted to the headline: mIoU on points at 30 m or more; calibration (ECE, NLL, Brier) before and after post-hoc calibration; the mIoU drop when half of the 64 laser rows are removed at test time.
+
+Gates:
+
+- **Gate 1, 22 Nov** (`router_dev`): continue if the oracle is at least about 3 mIoU above the best single expert and averaging or stacking beats the best single expert.
+- **Gate 2, 29 Nov** (`router_dev`): apply the decision rule. If it fails, the report is a negative result with full ablations, and `final_eval` still runs once for every method.
+
+## Method
+
+Experts, both trained from scratch on `expert_train` and then frozen:
+
+- **SpUNet** (voxel): a sparse 3D convolutional U-Net on a 5 cm grid, from Pointcept.
+- **CENet** (range image): the scan is unrolled into a 64 × 2048 image, one pixel per laser direction, and segmented with a 2D CNN.
+
+Each expert writes, for every point, the log of its class distribution (19 values).
+
+Router: a small MLP (about 5k parameters) that outputs one weight per expert for each point. The fused prediction is the weighted sum of the experts' temperature-scaled probabilities:
+
+    p_i(c) = Σ_k w_ik · softmax(logp_ik / T_k)_c,   w_i = softmax(g(s_i))
+
+Router inputs `s_i`: each expert's confidence, entropy and top-2 margin; whether the experts disagree and by how much; range, elevation angle, intensity and local point density; a flag for points hidden behind a closer point in the range image.
+
+Loss: `L = L_seg + λ_r · L_route + λ_b · L_bal`
+
+- `L_seg`: class-weighted cross-entropy plus Lovász-Softmax on the fused prediction.
+- `L_route`: KL divergence between the routing weights and a target that favours the expert giving the true class more probability.
+- `L_bal`: a penalty, per range bin, that stops the router from collapsing onto one expert.
+
+Details and default values: PLAN §7.
+
+## Baselines
+
+All use the same two experts and the same splits. Learned baselines train on `router_train`, are tuned on `router_dev`, and run 3 seeds.
+
+1. Each single expert.
+2. Mean of probabilities.
+3. Mean of log-probabilities.
+4. Class-wise static weights.
+5. Global learned weights.
+6. **Stacking MLP (the key control):** sees both experts' log-probabilities plus every router input, has more capacity than the router, and uses the same loss, optimizer, epochs and seeds.
+7. AMVNet-style refinement (simplified).
+8. Calibration baselines: global temperature scaling and depth-aware scaling (DeptS).
+
+## Metrics
+
+Defined in PLAN §9 and fixed in [configs/metrics.yaml](configs/metrics.yaml).
+
+- **mIoU:** one confusion matrix over all labelled points of a split; mean over the classes that have at least one ground-truth point there. Absent classes are "n/a", never 0.
+- **Range-bin mIoU:** the same on points whose 3D distance to the sensor is in 0-10, 10-20, 20-30, 30-40 or 40+ m.
+- **Calibration:** ECE (15 bins), NLL, Brier.
+- **Oracle ceiling:** per point, the expert that gave the true class more probability.
+- **Cost:** parameters, added latency per frame, peak GPU memory.
+
+## Compute
+
+molab cloud notebooks: one NVIDIA RTX PRO 6000 Blackwell (96 GB), 20 CPUs, 160 GiB RAM, torch 2.11.0+cu130. A session lasts at most 12 hours and only 1 GB persists, so data, expert outputs and checkpoints live in private Hugging Face repos and long runs checkpoint every epoch and resume.
+
+## Data access
+
+We cannot redistribute the data. To rebuild it:
+
+1. Register at [cvlibs.net](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) and get the KITTI odometry Velodyne scans (`data_odometry_velodyne.zip`).
+2. Get the labels (`data_odometry_labels.zip`) from [semantic-kitti.org](http://www.semantic-kitti.org/dataset.html).
+3. Pack and restore with `scripts/pack_data.py` and `scripts/restore_data.py` (not in the repo yet).
+
+Licence: CC BY-NC-SA, non-commercial. Cite SemanticKITTI (Behley et al., ICCV 2019) and KITTI (Geiger et al., CVPR 2012).
+
+## Reused code
+
+Upstream code is not copied into this repo. Each expert is an upstream checkout plus a patch file in [experts/](experts/README.md).
+
+| Source | Licence | What we use | Our changes |
+| --- | --- | --- | --- |
+| [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
+| [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config and training loop | `experts/pointcept.patch` (not written yet) |
+| [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses and training loop | `experts/cenet.patch` (not written yet) |
+| [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
+
+Everything else (protocol, data pipeline, metrics, router, baselines) is our own code.
+
+## How to reproduce
+
+What runs today:
+
+    pip install pyyaml pytest numpy          # on molab: uv pip install -r requirements.txt
+    python -m pytest                         # split and config tests
+    python scripts/make_splits.py --check    # the frame lists match the protocol
+    python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
+
+`/path/to/dataset` is the KITTI-layout folder that contains `sequences/`. Setting `SEMANTICKITTI_ROOT` to it also turns on the on-disk test.
+
+The remaining steps are added as they are built: pack the data, train the two experts, dump their outputs, fit temperatures, train baselines and router, evaluate.
+
+## Repository layout
+
+    docs/PLAN.md                        the plan; single source of truth
+    configs/                            class map and metric definitions
+    data/splits/                        split definition (YAML) and frame lists
+    protocol/splits.py                  split access and the leakage guard
+    scripts/                            make_splits.py; data pipeline and molab probes to come
+    experts/                            patch files for the upstream expert code
+    router/                             router, baselines, losses, training
+    eval/                               metrics
+    tests/                              split, config, metric and dump tests
+    results/                            git-ignored; every reported number is produced here by a script

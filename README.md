@@ -49,6 +49,8 @@ Labels: the raw label is the lower 16 bits of each `.label` entry, mapped with t
 
 **Primary claim:** the router's overall 19-class mIoU beats the stacking baseline, which uses the same experts and the same inputs, on `router_dev` and on `final_eval`.
 
+"Stacking" here is the better of plain stacking (baseline 6) and residual stacking (baseline 6b), chosen by mean `router_dev` mIoU over the three seeds. This was changed on 13 Nov 2026, before any result existed, because `router_train` lacks two classes that plain stacking can therefore never predict.
+
 Decision rule, over seeds 0, 1, 2:
 
     mean(router) − mean(stacking) > max(range(router), range(stacking)),   range = max − min over seeds

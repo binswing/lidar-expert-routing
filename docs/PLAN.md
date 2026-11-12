@@ -173,6 +173,8 @@ Compute: the CENet paper trained on a single RTX 3060/3090; time per epoch is un
 
 **Primary claim:** the router's overall 19-class mIoU beats the stacking baseline (same experts, same inputs) on router_dev and on final_eval.
 
+**Which stacking (changed 13 Nov, §16):** "stacking" in this claim is whichever of baseline 6 and baseline 6b (§8) has the higher mean router_dev mIoU over seeds 0, 1, 2. That variant is fixed at Gate 2 and is also the one compared on final_eval. Both variants are always reported. Before this change the claim named baseline 6 alone.
+
 Decision rule: `mean(router) − mean(stacking) > max(range_router, range_stacking)`, where `range` = max − min over seeds {0, 1, 2}.
 
 **Secondary results** (always reported, never promoted to the headline):
@@ -232,7 +234,7 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
 4. **Class-wise static weights:** `p(c) ∝ Σ_k a_kc · p_k(c)`, with a softmax over experts per class, fitted by NLL.
 5. **Global learned weights:** one softmax weight per expert, fitted by NLL.
 6. **Stacking MLP (key control):** input = both experts' log-probabilities (38 values) + **every router input**. MLP d → 128 → 128 → 19; same L_seg, optimizer, epochs and seeds as the router; parameter count reported. It has at least the router's capacity, so a router win cannot come from size.
-   - **6b, residual stacking (added 13 Nov, §16):** `logits = mean_k(logp_k) + MLP(x)`, with the same inputs, MLP shape, L_seg, optimizer, epochs and seeds as baseline 6. The MLP's last layer starts at zero, so training starts from baseline 3. Unlike baseline 6, it can still output a class that has no point in router_train (bicyclist, motorcyclist), so it is not handicapped on those classes.
+   - **6b, residual stacking (added 13 Nov, §16):** `logits = mean_k(logp_k) + MLP(x)`, with the same inputs, MLP shape, L_seg, optimizer, epochs and seeds as baseline 6. The MLP's last layer starts at zero, so training starts from baseline 3. Unlike baseline 6, it can still output a class that has no point in router_train (bicyclist, motorcyclist), so it is not handicapped on those classes. The primary rule (§6) uses the better of 6 and 6b on dev.
 7. **AMVNet-style refinement** (Liong et al. 2020, simplified):
    - points whose two probability vectors have cosine similarity < 0.85 go to a point head; all other points use the renormalised geometric mean √(p_1 · p_2);
    - the point head sees both experts' probabilities, xyz and intensity, plus the probabilities and relative positions of 15 nearest neighbours through a shared MLP and max-pool, then a fully connected layer → 19 classes.
@@ -417,7 +419,7 @@ PROJECT: per-point expert routing for LiDAR semantic segmentation on SemanticKIT
 
 PROTOCOL: experts train on seqs 0-5,7 (15,237 frames); router trains on 9,10 (2,792); dev = 6 (1,101); final eval = 8 (4,071), used once. No public checkpoints. Experts: fixed schedule, last epoch, no validation or test pass during training. Preprocessing fitted on the training role only. Range = 3D distance; bins 0-10,10-20,20-30,30-40,40+ m.
 
-CLAIM: primary = overall 19-class mIoU, router vs stacking with identical inputs; win if mean difference > max seed range (3 seeds). Gate 1 Sun 22 Nov, Gate 2 Sun 29 Nov (PLAN §6).
+CLAIM: primary = overall 19-class mIoU, router vs stacking with identical inputs (the better of plain and residual stacking on dev); win if mean difference > max seed range (3 seeds). Gate 1 Sun 22 Nov, Gate 2 Sun 29 Nov (PLAN §6).
 
 MUST-KNOW FIXES: widen Pointcept's PointClip (upstream clamps points to +-35.2 m and z in [-4, 2] m) and assert nothing is clamped; Pointcept evaluate=False and remove the PreciseEvaluator hook (it tests on seq 08); CENet validation off and later stages load the last checkpoint; refit class weights on expert_train (Pointcept: -ln f; CENet: 1/(f+0.001)); no TTA; dump fp16 log-probabilities per point in original point order (CENet via soft KNN plus a lost_pixel flag); CENet np.float -> np.float32 and torch.load(weights_only=False); trim Pointcept model imports and replace torch_scatter.scatter_min.
 
@@ -441,6 +443,6 @@ FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exact
 | 13 Nov | Because of that: baseline 6b (residual stacking, §8) and secondary result S4 (seen-class mIoU, §6 and §9) added. Class weights `−ln f_c` are undefined for a class with no point in the fitting role; such a class gets weight 0, which has no effect because no target has that class |
 | 13 Nov | Pointcept pinned at commit `77f87ab` (upstream main, 2 Nov 2026). Its import chain needs more changes than §5.1 item 6 lists (table in `experts/README.md`); seven plain-Python packages added to `requirements.txt` |
 | 13 Nov | Measured from the zip listings (day-1 check a): 2,848,639,094 points in sequences 00-10. Compact data 22.79 GB; expert outputs 18.38 GB per expert; HF total 59.56 GB for two experts, 77.94 GB with a third (§3 estimated 57.8 and 75.5) |
-| OPEN, 22 Nov | Which stacking variant the primary rule (§6) compares the router with: baseline 6 as registered, or the better of 6 and 6b by mean dev mIoU. Recommendation: the better one, so the router has to beat the stronger control |
+| 13 Nov | **Primary claim changed (§6):** the router must beat the better of baseline 6 and baseline 6b, chosen by mean router_dev mIoU over the three seeds, instead of baseline 6 alone. Reason: baseline 6 cannot predict the two classes router_train lacks, so beating it alone could come from those classes. Decided before any expert or router result exists; the change can only make the claim harder to win |
 | OPEN, 22 Nov | Neighbourhood context for router, stacking and AMVNet-style (§7) |
 | OPEN, now | Instructor's policy on AI coding assistance |

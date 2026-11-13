@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import subprocess
 import sys
 import time
 import traceback
@@ -28,11 +27,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from experts import upstream  # noqa: E402
 from scripts._common import results_dir, write_json  # noqa: E402
 
-POINTCEPT_URL = "https://github.com/Pointcept/Pointcept.git"
-POINTCEPT_COMMIT = "77f87abe69bf098ebccf3e9b08400963954af6ac"  # upstream main, 2 Nov 2026
-PATCH = REPO / "experts" / "pointcept.patch"
 CONFIG = "configs/semantic_kitti/semseg-spunet-v1m1-0-base.py"
 MODULES = ["numpy", "scipy", "PIL", "yaml", "torchvision", "spconv", "torch_geometric", "timm", "addict",
            "yapf", "termcolor", "tensorboardX", "wandb", "packaging", "huggingface_hub", "fsspec", "aiohttp"]
@@ -57,13 +54,6 @@ def step(name: str):
                 return False
         return run
     return wrap
-
-
-def git(*args: str, cwd: Path) -> str:
-    out = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed:\n{out.stdout}{out.stderr}")
-    return out.stdout.strip()
 
 
 @step("1 torch and GPU")
@@ -123,19 +113,8 @@ def check_spconv():
 
 
 @step("4 Pointcept clone and patch")
-def prepare_pointcept(folder: Path):
-    if not (folder / ".git").exists():
-        folder.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "--quiet", POINTCEPT_URL, str(folder)], check=True)
-    git("checkout", "--quiet", POINTCEPT_COMMIT, cwd=folder)
-    already = subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)], cwd=folder,
-                             capture_output=True).returncode == 0
-    if not already:
-        git("apply", "--check", str(PATCH), cwd=folder)
-        git("apply", str(PATCH), cwd=folder)
-    changed = git("status", "--short", cwd=folder).splitlines()
-    return f"commit {git('rev-parse', '--short', 'HEAD', cwd=folder)}, patch {'was already' if already else 'now'} applied, " \
-           f"{len(changed)} files changed"
+def prepare_pointcept():
+    return upstream.prepare("pointcept")[1]
 
 
 @step("5 patched Pointcept imports")
@@ -240,7 +219,6 @@ def rehearsal(folder: Path, batch_size: int, iters: int):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pointcept-dir", type=Path, default=Path("/tmp/upstream/Pointcept"))
     parser.add_argument("--batch", type=int, default=12, help="scans per step in the rehearsal (upstream uses 12)")
     parser.add_argument("--iters", type=int, default=6)
     args = parser.parse_args()
@@ -248,11 +226,11 @@ def main() -> int:
     check_torch()
     check_imports()
     check_spconv()
-    if prepare_pointcept(args.pointcept_dir):
-        sys.path.insert(0, str(args.pointcept_dir))
+    if prepare_pointcept():
+        folder = upstream.use("pointcept")
         if check_pointcept_imports():
             check_scatter_min()
-            rehearsal(args.pointcept_dir, args.batch, args.iters)
+            rehearsal(folder, args.batch, args.iters)
 
     write_json(results_dir("day1") / "install_check.json", RESULTS)
     failed = [r["step"] for r in RESULTS if not r["ok"]]

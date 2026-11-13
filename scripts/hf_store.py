@@ -104,6 +104,24 @@ def upload(kind: str, files: dict[str, Path]) -> None:
     retried(commit, f"uploading {names[0]}")
 
 
+def squash(kind: str) -> bool:
+    """Drop the repo's history, keeping only the current files. Returns False if that did not work.
+
+    A training run replaces its checkpoint after every epoch. Without this, every old
+    version stays in the repo's history and counts against the storage quota.
+    """
+    repo_id, repo_type = repo(kind)
+    client = api()
+    try:
+        retried(lambda: client.super_squash_history(repo_id, repo_type=repo_type,
+                                                    commit_message="keep the current files only"),
+                f"squashing the history of {repo_id}", attempts=2)
+        return True
+    except Exception as err:  # noqa: BLE001 - the files themselves are safe; only old versions stay
+        print(f"  could not squash the history of {repo_id} ({type(err).__name__}); old versions remain", flush=True)
+        return False
+
+
 def download(kind: str, path_in_repo: str, local_dir: Path) -> Path:
     """Download one file into `local_dir` (keeping its path inside the repo) and return where it is."""
     repo_id, repo_type = repo(kind)

@@ -16,7 +16,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Day-1 checks: molab disk, background process, installs | done on molab, 13 Nov (70 GiB disk test, 2 h background process, install check 7 of 7; PLAN §16) |
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | done, 13 Nov: sequences 00-10 are in the private data repo (54 shards, 23,201 scans, 2,848,639,094 points, 22.79 GB); restored on molab and checked against the split lists and the day-1 counts (PLAN §16) |
 | Metrics (`eval/metrics.py`) | done, with tests |
-| Expert patches | Pointcept import changes written; the rest not started |
+| Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | written; tested on a laptop GPU with synthetic scans (train, stop, resume, outputs, check). Not yet run on molab or on real data |
+| Range expert (CENet) patch | not started |
 | Trained experts | not started |
 | Router, baselines, results | not started |
 
@@ -131,7 +132,7 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 | Source | Licence | What we use | Our changes |
 | --- | --- | --- | --- |
 | [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
-| [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config and training loop | `experts/pointcept.patch` (import changes so far) |
+| [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config, transforms and training loop | `experts/pointcept.patch` (imports, split names); every other difference is in `experts/spunet.py` |
 | [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses and training loop | `experts/cenet.patch` (not written yet) |
 | [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
 
@@ -165,8 +166,11 @@ The remaining steps are added as they are built: pack the data, train the two ex
     data/splits/                        split definition (YAML) and frame lists
     protocol/splits.py                  split access and the leakage guard
     protocol/compact.py                 the compact data format (8 bytes per point)
-    scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/
-    experts/                            patch files for the upstream expert code
+    protocol/class_weights.py           class frequencies and loss weights per role (from data/class_counts.json)
+    protocol/dumps.py                   the format of the experts' per-point outputs, and its checks
+    scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
+                                        data_extent.py, train_spunet.py, dump_spunet.py, check_dumps.py
+    experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py)
     router/                             router, baselines, losses, training
     eval/                               metrics
     tests/                              split, config, metric and dump tests

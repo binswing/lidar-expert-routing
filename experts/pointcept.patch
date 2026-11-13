@@ -41,7 +41,7 @@ index a9cb356..e58a292 100644
 +# LiDAR-routing patch: only SemanticKITTI is imported; the other datasets are unused.
 +from .semantic_kitti import SemanticKITTIDataset
 diff --git a/pointcept/datasets/semantic_kitti.py b/pointcept/datasets/semantic_kitti.py
-index 955a224..e9bfb59 100644
+index 955a224..2121a58 100644
 --- a/pointcept/datasets/semantic_kitti.py
 +++ b/pointcept/datasets/semantic_kitti.py
 @@ -9,7 +9,11 @@ import os
@@ -57,6 +57,44 @@ index 955a224..e9bfb59 100644
  import random
  
  from .builder import DATASETS
+@@ -27,10 +31,15 @@ class SemanticKITTIDataset(DefaultDataset):
+         super().__init__(ignore_index=ignore_index, **kwargs)
+ 
+     def get_data_list(self):
++        # LiDAR-routing patch: the upstream splits (train = 00-07, 09, 10; val = 08;
++        # test = 11-21) are replaced by the four roles of this project's data protocol.
++        # "train", "val" and "test" no longer exist, so any upstream code that still
++        # asks for them fails instead of reading sequences it must not see.
+         split2seq = dict(
+-            train=[0, 1, 2, 3, 4, 5, 6, 7, 9, 10],
+-            val=[8],
+-            test=[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
++            expert_train=[0, 1, 2, 3, 4, 5, 7],
++            router_train=[9, 10],
++            router_dev=[6],
++            final_eval=[8],
+         )
+         if isinstance(self.split, str):
+             seq_list = split2seq[self.split]
+@@ -308,10 +317,15 @@ class SemanticKITTIImagePointDataset(DefaultImagePointDataset):
+         return pose_matrix_4x4
+ 
+     def get_data_list(self):
++        # LiDAR-routing patch: the upstream splits (train = 00-07, 09, 10; val = 08;
++        # test = 11-21) are replaced by the four roles of this project's data protocol.
++        # "train", "val" and "test" no longer exist, so any upstream code that still
++        # asks for them fails instead of reading sequences it must not see.
+         split2seq = dict(
+-            train=[0, 1, 2, 3, 4, 5, 6, 7, 9, 10],
+-            val=[8],
+-            test=[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
++            expert_train=[0, 1, 2, 3, 4, 5, 7],
++            router_train=[9, 10],
++            router_dev=[6],
++            final_eval=[8],
+         )
+         if isinstance(self.split, str):
+             seq_list = split2seq[self.split]
 diff --git a/pointcept/datasets/utils.py b/pointcept/datasets/utils.py
 index 9393ffd..53a012a 100644
 --- a/pointcept/datasets/utils.py

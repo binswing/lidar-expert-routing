@@ -24,6 +24,7 @@ data/dumps/
 
 # local tooling
 .venv/
+.venv313/
 __pycache__/
 *.pyc
 .pytest_cache/

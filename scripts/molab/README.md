@@ -76,12 +76,31 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: nothing to run. The data is packed (PLAN §16, 13 Nov); this only runs the tests.
+# cell 4: the current task. Now: the voxel expert, SpUNet: checks, then its first training epoch (PLAN §5.1).
 INSTALLED  # makes marimo run cell 3 first
+sh(f"{PY} -m experts.upstream", cwd=REPO)
 sh(f"{PY} -m pytest -q", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles expert_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/data_extent.py", cwd=REPO)
+sh(f"{PY} scripts/train_spunet.py --until-epoch 1", cwd=REPO)
+sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10", cwd=REPO)
+sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_dev", cwd=REPO)
 ```
 
-Earlier contents of cell 4, for the record (both are safe to repeat):
+What cell 4 does now:
+
+| Step | What | Rough time |
+| --- | --- | --- |
+| `experts.upstream` | clones Pointcept at the pinned commit and applies our patch | seconds |
+| `pytest` | the test suite; it now includes a tiny SpUNet training run on synthetic scans | 1-3 min |
+| `restore_data.py` | writes `expert_train` and `router_dev` (40 GB) to `/tmp/data` | about 2 min |
+| `data_extent.py` | reads all 54 shards again; reports how far the points reach and checks that our clip box moves none | a few minutes, not measured |
+| `train_spunet.py --until-epoch 1` | the first epoch of the 50-epoch schedule on the real data (1,269 steps), then uploads the checkpoint (about 0.5 GB). This is the timing run | not measured yet; the GPU part alone was about 4 min in the day-1 rehearsal |
+| `dump_spunet.py`, `check_dumps.py` | per-point outputs for 10 `router_dev` scans from that checkpoint, then the alignment test | under a minute |
+
+Running the cell again does not train a second epoch: `--until-epoch 1` is already reached, and every other step skips what is done. To leave out the timing run, delete the last three lines.
+
+Earlier contents of cell 4, for the record (all safe to repeat):
 
 - the pilot: `scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals`, then `scripts/restore_data.py --sequences 4 --compare-with /tmp/originals`;
 - the full data run of 13 Nov: `scripts/pack_data.py` (35 min for 53 shards), then `scripts/restore_data.py --roles expert_train router_train router_dev final_eval` (2 min, writes 57 GB to `/tmp/data`), then `SEMANTICKITTI_ROOT=/tmp/data/dataset python -m pytest -q tests/test_splits.py`.

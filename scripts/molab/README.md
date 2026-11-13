@@ -15,7 +15,7 @@ Checks (a) and (b) are `scripts/check_zips.py` and `scripts/class_counts.py`. Th
 
 ## Cells to run on molab
 
-Paste each block into its own cell. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
+The notebook has four cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the command of the current task. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
 
 ```python
 # cell 1: setup. Runs once per session. The repo is private, so this needs a GitHub
@@ -23,12 +23,16 @@ Paste each block into its own cell. `tests/test_molab_cells.py` runs these exact
 import hashlib, os, shlex, subprocess, sys, urllib.request, urllib.error
 
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+SECRETS = [os.environ.get(name, "").strip() for name in ("GITHUB_TOKEN", "HF_TOKEN", "KITTI_VELODYNE_URL")]
 REPO = "/tmp/LiDAR_seg_test"
 PY = shlex.quote(sys.executable)                    # the notebook's own Python, so the scripts see its packages
 PERSIST = shlex.quote(os.path.abspath("storage"))   # the folder that survives between sessions
 
-def hide(text):  # the token is never printed
-    return text.replace(TOKEN, "***") if TOKEN else text
+def hide(text):  # the secrets are never printed
+    for secret in SECRETS:
+        if secret:
+            text = text.replace(secret, "***")
+    return text
 
 def sh(cmd, cwd=None):
     """Run a shell command and print its output while it runs."""
@@ -66,32 +70,46 @@ sh("git pull", cwd=REPO)
 ```
 
 ```python
-# cell 3: all day-1 checks in one go, about 10 minutes. Send back everything it prints.
-sh(f"{PY} scripts/molab/day1.py --persist {PERSIST}", cwd=REPO)
+# cell 3: install the packages (about 1 minute). Needed once per session.
+sh(f"{PY} scripts/molab/install.py", cwd=REPO)
+INSTALLED = True
 ```
 
 ```python
-# cell 4: check (d). Run it again after more than 2 hours.
-sh(f"{PY} scripts/molab/heartbeat.py status --log {PERSIST}/heartbeat.log", cwd=REPO)
+# cell 4: the current task. Now: the data pipeline pilot on sequence 04 (PLAN §12).
+INSTALLED  # makes marimo run cell 3 first
+sh(f"{PY} -m pytest -q", cwd=REPO)
+sh(f"{PY} scripts/hf_store.py check", cwd=REPO)
+sh(f"{PY} scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --sequences 4 --compare-with /tmp/originals", cwd=REPO)
 ```
-
-After cell 3 has finished: make sure no cell is running, close the tab, come back after more than 2 hours and run cell 4.
 
 ### How marimo runs these cells
 
-- marimo re-runs cells on its own. Running cell 1 also runs every cell that uses `sh`, so cells 2, 3 and 4 follow by themselves. A notebook that restarts may run everything again. Both are fine: repeating a check does no harm, and the heartbeat never starts twice (if its log already holds a run, cell 3 only prints that run's status).
+- marimo re-runs cells on its own. Running cell 1 also runs every cell that uses `sh`, so cells 2, 3 and 4 follow by themselves, and a notebook that restarts may run everything again. That is fine: every script here is safe to repeat (the data scripts skip what is already done).
+- Running cell 2 (the pull) does not re-run cell 4. After a pull, run cell 4 yourself.
 - A name can be defined in only one cell. Do not copy `sh`, or any `import` line, into another cell.
-- To run a single step again, change cell 3 for one run, for example `... day1.py --persist {PERSIST} --only check`. The steps are `probe`, `install`, `check`, `disk` and `heartbeat`.
-- If `/tmp/LiDAR_seg_test` is gone when you come back, the session was reset. Cell 1 clones the repo again, and the log in the persistent folder still shows the time of the last beat. That is itself the answer to check (d).
+- If `/tmp/LiDAR_seg_test` is gone when you come back, the session was reset and cell 1 clones the repo again.
+
+### The day-1 checks (done on 13 Nov)
+
+`day1.py` runs the environment checks of PLAN §11 in one go; results are in PLAN §3 and §16. To repeat them, use this as cell 4:
+
+```text
+INSTALLED
+sh(f"{PY} scripts/molab/day1.py --persist {PERSIST}", cwd=REPO)
+```
+
+Steps can be chosen with `--only` or `--skip` (`probe`, `install`, `check`, `disk`, `heartbeat`). The heartbeat never starts twice: if its log already holds a run, only the status is printed. `sh(f"{PY} scripts/molab/heartbeat.py status --log {PERSIST}/heartbeat.log", cwd=REPO)` shows it at any time.
 
 ### Sending the results back
 
 Either way works:
 
 - Download the notebook as a Jupyter notebook (`.ipynb`) and save it in `scripts/molab/result/`. That file keeps what the cells printed. The Markdown download does not: it holds only the code.
-- Or copy everything cell 3 printed, from the first `#####` line to the end, and paste it into the chat. Do the same for cell 4 later.
+- Or copy everything cell 4 printed and paste it into the chat.
 
-`scripts/molab/result/` is git-ignored. The report of cell 3 is also saved on molab as `/tmp/LiDAR_seg_test/results/day1/day1_report.txt`.
+`scripts/molab/result/` is git-ignored.
 
 ### GitHub token
 

@@ -46,3 +46,18 @@ def test_metrics_config():
     assert cfg["seeds"] == [0, 1, 2]
     assert cfg["miou_over"] == "classes_present"
     assert cfg["bootstrap"] == {"resamples": 1000, "block_frames": 50}
+    assert cfg["seen_class_miou_excludes"] == ["bicyclist", "motorcyclist"]  # S4, PLAN §16 (13 Nov)
+
+
+def test_learning_map_inv():
+    cfg = _load("semantickitti_classes.yaml")
+    inverse = cfg["learning_map_inv"]
+    assert sorted(inverse) == list(range(20))
+    assert all(cfg["learning_map"][raw] == mapped for mapped, raw in inverse.items())  # mapping back gives the class
+
+
+def test_storage_config():
+    cfg = _load("storage.yaml")
+    assert {kind: repo["type"] for kind, repo in cfg["repos"].items()} == {
+        "data": "dataset", "outputs": "dataset", "checkpoints": "model"}
+    assert all(repo["id"].startswith(cfg["hf_user"] + "/") for repo in cfg["repos"].values())

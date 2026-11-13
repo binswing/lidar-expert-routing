@@ -1,0 +1,13 @@
+# Where the large files live (docs/PLAN.md §3). All three repos are private.
+# The token is read from the HF_TOKEN environment variable (a molab secret); it is never stored here.
+hf_user: b1nswing
+repos:
+  data:                       # compact SemanticKITTI shards (PLAN §12)
+    id: b1nswing/semantickitti-compact
+    type: dataset
+  outputs:                    # expert log-probabilities for router_train and router_dev (PLAN §5.3)
+    id: b1nswing/lidar-routing-outputs
+    type: dataset
+  checkpoints:                # expert, router and baseline checkpoints
+    id: b1nswing/lidar-routing-checkpoints
+    type: model

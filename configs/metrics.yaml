@@ -7,6 +7,7 @@ far: 30                                 # far subset (S1): r >= 30 m
 ece_bins: 15                            # equal-width bins on the max probability
 nll_eps: 1.0e-12                        # p is clamped at >= nll_eps before the log
 seeds: [0, 1, 2]
+seen_class_miou_excludes: [bicyclist, motorcyclist]   # S4: the classes with no point in router_train
 miou_over: classes_present              # classes with no ground-truth point are "n/a", never 0
 bootstrap:
   resamples: 1000

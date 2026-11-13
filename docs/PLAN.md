@@ -64,19 +64,19 @@ The instructor may fund compute for 1-2 promising teams. Pitch with the Gate 1 r
 | Platform | molab (marimo cloud notebooks), free, "as long as usage is reasonable" |
 | GPU | NVIDIA RTX PRO 6000 Blackwell Server Edition, 97,887 MiB, compute capability 12.0 (sm_120), driver 595.71.05; rough fp16 matmul 93 TFLOPS |
 | CPU / RAM | 20 CPUs, 160 GiB (more than molab's documented 4 CPU / 32 GB) |
-| Software | torch 2.11.0+cu130 preinstalled (sm_120 supported; **do not reinstall torch**); nvcc 13.3 (can compile CUDA extensions); packages installed with `uv pip`. **13 Nov:** a notebook runs in the environment `/tmp/uv-venv` (Python 3.13.11, gVisor sandbox), which is recreated every session. The installer adds its own copy of torch 2.11.0 there (same version and CUDA 13.0 build; §16), about 1 minute per session. Exact versions: `requirements.lock` |
+| Software | torch 2.11.0+cu130 preinstalled (sm_120 supported; **never change torch's version or CUDA build**, and install only with `scripts/molab/install.py`); nvcc 13.3 (can compile CUDA extensions); packages installed with `uv pip`. **13 Nov:** a notebook runs in the environment `/tmp/uv-venv` (Python 3.13.11, gVisor sandbox), which is recreated every session. The installer adds its own copy of torch 2.11.0 there (same version and CUDA 13.0 build; §16), about 1 minute per session. Exact versions: `requirements.lock` |
 | Sparse convolution | `spconv-cu126==2.3.8` installs and runs forward and backward correctly on sm_120 (fp32 and AMP). A toy sparse encoder on a 116,132-voxel synthetic scan: 27 ms/iter fp32, 14 ms/iter AMP after a few seconds of one-time warm-up; peak 1.2 GB |
 | Disk | real disk, not RAM: 20 GB written at about 2 GB/s and read at about 1.9 GB/s in `/tmp` and `/marimo`. Total capacity unknown (the sandbox reports a 2^63-byte placeholder), so **day-1 check: write 70 GB**. **13 Nov, check (c) passed:** 70 GiB written to `/tmp` at 2,168 MiB/s, read back and verified at 1,257 MiB/s, 0 corrupt chunks, available memory unchanged (159.8 GiB before and after) |
 | Network | Hugging Face download 548 MB in 1.9 s (≈287 MB/s, unauthenticated). The KITTI Velodyne zip is 84.79 GB and the server accepts HTTP range requests (206) |
-| Session limits (molab docs) | a notebook runs at most 12 h; idle notebooks stop after 90 min; persistent `storage/` folder holds at most 1 GB and 15,000 files. The user reports an in-cell heartbeat survived a closed tab. A long **background subprocess** with no running cell is untested, so test it in week 1. **13 Nov, check (d):** a detached process doing a GPU computation every minute ran 2.08 h with no gap above 60 s (126 beats) and was still running; whether the tab was closed during that time is to be confirmed by the user. The persistent folder is `/marimo/storage` |
+| Session limits (molab docs) | a notebook runs at most 12 h; idle notebooks stop after 90 min; persistent `storage/` folder holds at most 1 GB and 15,000 files. The user reports an in-cell heartbeat survived a closed tab. A long **background subprocess** with no running cell is untested, so test it in week 1. **13 Nov, check (d):** a detached process doing a GPU computation every minute ran 2.08 h with no gap above 60 s (126 beats) and was still running; the user confirms the tab was closed during that time. The persistent folder is `/marimo/storage` |
 | Execution model | a marimo notebook runs one cell at a time. Launch training as a background subprocess logging to a file, checkpoint every epoch to HF, and resume after the 12 h cap |
 | Durable storage | private HF repos, 100 GB free private tier. Budget (computed): compact data 22.3 GB + fp16 expert outputs for router_train and dev (2 × 17.7 GB) = **57.8 GB**; 75.5 GB with a third expert. Final-eval outputs (18.6 GB per expert) are generated on the fly, never stored |
 | Code | GitHub `binswing/LiDAR_seg_test`. Link GitHub to Claude under claude.ai Settings → Connectors |
 
-Planned HF repos (all private until submission):
-- `<hf_user>/semantickitti-compact` (dataset)
-- `<hf_user>/lidar-routing-outputs` (dataset: expert log-probabilities)
-- `<hf_user>/lidar-routing-checkpoints` (model)
+HF repos (all private until submission; names in `configs/storage.yaml`):
+- `b1nswing/semantickitti-compact` (dataset)
+- `b1nswing/lidar-routing-outputs` (dataset: expert log-probabilities)
+- `b1nswing/lidar-routing-checkpoints` (model)
 
 Keep the HF token as a molab secret, never in chat or code.
 
@@ -327,13 +327,14 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
    - uint8 intensity = round(255 · remission);
    - uint8 mapped label 0-19;
    - stored as per-sequence shards of up to 500 frames (`.npz` with the arrays plus per-frame offsets, frame ids and point counts);
+   - each shard has a small `.json` beside it (frames, point counts, sha256, largest rounding error) and the repo has a `manifest.json` listing every shard; code: `protocol/compact.py`;
    - 54 shards, 22.3 GB.
 4. Verify:
    - restored point counts equal the originals for every frame;
-   - maximum xyz error ≤ 0.5 cm on the sequence 04 pilot;
+   - maximum xyz error ≤ 0.5 cm on the sequence 04 pilot. This holds exactly for the stored integers. A restored `.bin` is float32, whose own rounding can add up to 0.0015 cm, so restored files are checked against 0.5015 cm (§16, 13 Nov);
    - labels identical after mapping.
-5. Upload to `<hf_user>/semantickitti-compact` (private).
-6. A per-session restore script writes KITTI layout (`dataset/sequences/SS/velodyne/*.bin` float32 x, y, z, remission and `labels/*.label` uint32) to local disk for the upstream code. If the day-1 disk test fails at 70 GB, use an in-RAM loader instead (160 GiB RAM holds the 22 GB set).
+5. Upload to `b1nswing/semantickitti-compact` (private).
+6. A per-session restore script writes KITTI layout (`dataset/sequences/SS/velodyne/*.bin` float32 x, y, z, remission and `labels/*.label` uint32) to local disk for the upstream code. A restored `.label` holds `learning_map_inv[class]`, a raw label that upstream code maps back to the same class; instance ids are not kept. Restoring everything writes 57 GB, so a session restores only the roles it needs (`--roles`) and deletes each shard once restored. If the day-1 disk test fails at 70 GB, use an in-RAM loader instead (160 GiB RAM holds the 22 GB set).
 
 ## 13. Repository blueprint (build from scratch)
 
@@ -348,13 +349,16 @@ configs/metrics.yaml                  num_classes 19, range_bins [0,10,20,30,40,
 data/splits/semantickitti.yaml        §4 table: frames_per_sequence, roles → sequences + expected_frames, unused 11-21
 data/splits/semantickitti_<role>.txt  one "SS/NNNNNN" per line (23,201 lines in total)
 protocol/splits.py                    frames(role), sequences(role), role_of(seq), check_not_expert(frames) → raises ProtocolError, check_on_disk(root, role)
+protocol/compact.py                   the compact data format of §12: encode, decode, shards (added 13 Nov)
+configs/storage.yaml                  the three private HF repos (added 13 Nov)
+scripts/hf_store.py                   upload, download and access check for those repos (added 13 Nov)
 scripts/make_splits.py                writes the lists; --check fails on drift; --root also checks scans and labels on disk
 scripts/pack_data.py, restore_data.py §12
 scripts/molab/                        environment probes (record the hardware)
 experts/pointcept.patch, cenet.patch, README.md (what changed and why)
 router/                               features, temperature fitting, router, baselines, losses, training
 eval/metrics.py                       §9
-tests/test_splits.py, test_metrics.py, test_dumps.py
+tests/test_splits.py, test_metrics.py, test_dumps.py (plus test_compact.py, test_configs.py, test_class_counts.py, test_molab_*.py)
 results/                              git-ignored; every reported number is produced here by a script
 ```
 
@@ -424,7 +428,7 @@ CLAIM: primary = overall 19-class mIoU, router vs stacking with identical inputs
 
 MUST-KNOW FIXES: widen Pointcept's PointClip (upstream clamps points to +-35.2 m and z in [-4, 2] m) and assert nothing is clamped; Pointcept evaluate=False and remove the PreciseEvaluator hook (it tests on seq 08); CENet validation off and later stages load the last checkpoint; refit class weights on expert_train (Pointcept: -ln f; CENet: 1/(f+0.001)); no TTA; dump fp16 log-probabilities per point in original point order (CENet via soft KNN plus a lost_pixel flag); CENet np.float -> np.float32 and torch.load(weights_only=False); trim Pointcept model imports and replace torch_scatter.scatter_min.
 
-ENVIRONMENT: molab, RTX PRO 6000 Blackwell 96 GB (sm_120), 20 CPUs, 160 GiB RAM, torch 2.11.0+cu130 preinstalled (do not reinstall), nvcc 13.3, spconv-cu126 2.3.8 verified. Sessions max 12 h; only 1 GB persists, so data, outputs and checkpoints live in private Hugging Face repos (100 GB; budget about 58 GB); HF token in molab secrets. Run long jobs as background subprocesses with per-epoch checkpoints and resume. Code: GitHub binswing/LiDAR_seg_test.
+ENVIRONMENT: molab, RTX PRO 6000 Blackwell 96 GB (sm_120), 20 CPUs, 160 GiB RAM, torch 2.11.0+cu130 (never change its version or CUDA build; install only with scripts/molab/install.py), nvcc 13.3, spconv-cu126 2.3.8 verified. Sessions max 12 h; only 1 GB persists, so data, outputs and checkpoints live in private Hugging Face repos (100 GB; budget about 58 GB); HF token in molab secrets. Run long jobs as background subprocesses with per-epoch checkpoints and resume. Code: GitHub binswing/LiDAR_seg_test.
 
 FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exactly as in PLAN §13; (2) day-1 checks (a)-(e); (3) data pipeline pilot on seq 04, then seqs 00-10 to HF; (4) eval metrics with tests; (5) expert patches and the dump-alignment test; (6) one-epoch timing run per expert, then propose full schedules and wait for my OK.
 ```
@@ -448,6 +452,9 @@ FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exact
 | 13 Nov | molab notebooks are marimo notebooks: a cell re-runs on its own when a cell it depends on runs, a restarted notebook may run every cell again, and a name can be defined in one cell only. Rule: every script launched from a cell must be safe to repeat, and a script that starts a background job must refuse to start a second copy (`scripts/molab/heartbeat.py` does this). The notebook cells live in `scripts/molab/README.md` and are run through marimo by `tests/test_molab_cells.py` |
 | 13 Nov | **Day-1 checks (c), (d), (e) passed on molab** (run of 13 Nov, 00:55-03:05 UTC; raw output in the notebook download under the git-ignored `scripts/molab/result/`). (c) and (d): numbers in §3. (e) 7 of 7 steps: torch 2.11.0+cu130 on sm_120; spconv forward and backward in fp32 and AMP; Pointcept at `77f87ab` with `experts/pointcept.patch` applied imports, and no evaluator hook is registered; the `scatter_min` replacement matches a slow reference; SpUNet rehearsal on synthetic scans: 39.1 M parameters, batch 12, about 118,000 points → 90,600 voxels per scan, median step 0.181 s (GPU part only, no data loading), peak GPU memory 9.8 GiB. The rehearsal is not the timing run. Not set yet on molab: the secrets `HF_TOKEN` and `KITTI_VELODYNE_URL` |
 | 13 Nov | **Install finding.** `uv pip install` treated the notebook environment `/tmp/uv-venv` as empty: it added 101 packages and replaced none, among them torch 2.11.0 (a 506 MiB download) with CUDA 13 libraries, although torch 2.11.0+cu130 was already importable. Packages imported after the install are the new copies (numpy 2.4.6 → 2.5.4, pillow 12.3.0 → 13.0.0, huggingface_hub 1.24.0 → 2.4.0), so torch is very probably the new copy too. Every GPU check of (e) ran after the install and passed, and torch still reports 2.11.0+cu130. So "do not reinstall torch" was not kept to the letter: the version and CUDA build are unchanged, the copy is not. Actions: the 101 versions are frozen in `requirements.lock` and used as constraints; `scripts/molab/install.py` now prints where torch is imported from before and after, and fails if its version or CUDA build changes |
-| OPEN, now | Keep the installer's own torch copy (recommended: it is the configuration that passed every check, and the lock file freezes it) or change the install so the preinstalled copy stays in use (saves about 1 minute per session, needs a hand-kept package list and a new check run) |
+| 13 Nov | **Decided by the user: keep the installer's own torch copy.** It is the configuration that passed every check, and `requirements.lock` freezes it. "Do not reinstall torch" now reads: never change torch's version or CUDA build, and install only with `scripts/molab/install.py` (§3 and §15 reworded) |
+| 13 Nov | Reported by the user: the tab was closed during the 2 h background run, so check (d) is complete; the molab secrets `HF_TOKEN` and `KITTI_VELODYNE_URL` are set; the three private HF repos exist under the account `b1nswing`. `scripts/hf_store.py check` verifies the repos from molab |
+| 13 Nov | Data pipeline written (`protocol/compact.py`, `scripts/pack_data.py`, `scripts/restore_data.py`, `scripts/hf_store.py`). Details fixed while writing it: (1) the 0.5 cm bound of §12 holds for the stored integers; a restored float32 file may exceed it by float32 rounding (at most 0.0015 cm; 0.5001 cm seen on the first 8 frames of sequence 04, laptop run without upload), so restored files are checked against 0.5015 cm; (2) restored `.label` files hold `learning_map_inv[class]` and no instance ids; (3) uploads are refused unless the data repo is private; (4) both scripts skip finished shards, so they are safe to repeat |
+| 13 Nov | Metrics written (`eval/metrics.py`, §9) with tests; 15 deliberate breakages of the definitions were each caught by the tests. Choices the plan left open: ECE bin b holds confidences in (b/15, (b+1)/15]; a range bin is [low, high); oracle ties on the true-class probability go to an expert whose argmax is right; bootstrap blocks are consecutive, non-overlapping and never cross a sequence. **Caveat found:** the §9 oracle (the expert with the larger probability on the true class) is not a strict upper bound, because an expert can be right while the other, wrong, expert gives the true class more probability; the "either expert right" bound of §9 has no such case for accuracy. Both are reported, as §9 says; the definitions are unchanged |
 | OPEN, 22 Nov | Neighbourhood context for router, stacking and AMVNet-style (§7) |
 | OPEN, now | Instructor's policy on AI coding assistance |

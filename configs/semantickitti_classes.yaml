@@ -66,3 +66,27 @@ learning_map:         # raw label -> mapped label
   257: 5    # moving-bus -> other-vehicle
   258: 4    # moving-truck -> truck
   259: 5    # moving-other-vehicle -> other-vehicle
+
+# Also copied unchanged from semantic-kitti-api. The restore script writes these raw
+# labels, so upstream code that applies `learning_map` gets the same class back.
+learning_map_inv:     # mapped label -> one raw label of that class
+  0: 0      # unlabeled
+  1: 10     # car
+  2: 11     # bicycle
+  3: 15     # motorcycle
+  4: 18     # truck
+  5: 20     # other-vehicle
+  6: 30     # person
+  7: 31     # bicyclist
+  8: 32     # motorcyclist
+  9: 40     # road
+  10: 44    # parking
+  11: 48    # sidewalk
+  12: 49    # other-ground
+  13: 50    # building
+  14: 51    # fence
+  15: 70    # vegetation
+  16: 71    # trunk
+  17: 72    # terrain
+  18: 80    # pole
+  19: 81    # traffic-sign

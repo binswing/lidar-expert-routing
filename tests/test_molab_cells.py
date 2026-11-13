@@ -3,7 +3,7 @@
 molab notebooks are marimo notebooks. marimo allows each name to be defined in one
 cell only and decides the run order from which cell uses which name. This test
 checks that the README cells form a valid marimo notebook, that a full run issues
-the expected commands, and that the GitHub token never reaches the output.
+the expected commands in a workable order, and that no secret reaches the output.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ pytest.importorskip("marimo")
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / "scripts" / "molab" / "README.md"
 CLONE_DIR = "/tmp/LiDAR_seg_test"
-FAKE_TOKEN = "github_pat_NOT_A_REAL_TOKEN"
+SECRETS = {"GITHUB_TOKEN": "github_pat_NOT_A_REAL_TOKEN", "HF_TOKEN": "hf_NOT_A_REAL_TOKEN",
+           "KITTI_VELODYNE_URL": "https://example.org/not/the/real/link.zip"}
 
 
 def readme_cells() -> list[str]:
@@ -51,12 +52,12 @@ def world(tmp_path, monkeypatch):
     class FakePopen:
         def __init__(self, cmd, cwd=None, **_):
             state.commands.append((cmd, cwd))
-            self.stdout = iter([f"a line that repeats the token {FAKE_TOKEN}\n"])
+            self.stdout = iter(["a line that repeats the secrets " + " ".join(SECRETS.values()) + "\n"])
             self.returncode = 0
             if cmd.startswith("git clone"):
                 state.cloned = not state.clone_fails
                 self.returncode = 128 if state.clone_fails else 0
-            elif "day1.py" in cmd:
+            elif "pack_data.py" in cmd:
                 self.returncode = 3
 
         def wait(self):
@@ -66,7 +67,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(os.path, "isdir", lambda path: state.cloned if path == CLONE_DIR else real_isdir(path))
     monkeypatch.setattr(urllib.request, "urlopen", lambda request: SimpleNamespace(status=200))
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
-    monkeypatch.setenv("GITHUB_TOKEN", f"  {FAKE_TOKEN}\n")
+    for name, value in SECRETS.items():
+        monkeypatch.setenv(name, f"  {value}\n")
     return state
 
 
@@ -80,23 +82,25 @@ def test_first_run_clones_then_runs_every_cell(world, capsys):
 
     commands = [cmd for cmd, _ in world.commands]
     assert commands[0].startswith("git clone https://x-access-token:") and commands[0].endswith(CLONE_DIR)
-    assert len(commands) == 4 and all(cwd == CLONE_DIR for _, cwd in world.commands[1:])
-    assert "git pull" in commands
-    day1 = next(cmd for cmd in commands if "scripts/molab/day1.py" in cmd)
-    status = next(cmd for cmd in commands if "scripts/molab/heartbeat.py status" in cmd)
-    assert "--persist" in day1 and "storage" in day1
-    assert "--log" in status and "storage" in status and status.endswith("/heartbeat.log")
+    assert all(cwd == CLONE_DIR for _, cwd in world.commands[1:])
+    assert commands.count("git pull") == 1
+    install = next(i for i, cmd in enumerate(commands) if cmd.endswith("scripts/molab/install.py"))
+    task = [i for i, cmd in enumerate(commands) if i > 0 and cmd != "git pull" and i != install]
+    assert task and min(task) > install                    # cell 4 runs after the install of cell 3
+    assert any("pack_data.py" in commands[i] for i in task)
 
-    assert FAKE_TOKEN not in out and "***" in out
+    for secret in SECRETS.values():                        # no secret reaches the output
+        assert secret not in out
+    assert "***" in out
     assert "GitHub accepts the token: 200" in out
-    assert "[exit code 3]" in out  # a failing command is reported
+    assert "[exit code 3]" in out                          # a failing command is reported
 
 
 def test_later_runs_do_not_clone_again(world, capsys):
     world.cloned = True
     world.app.run()
-    assert len(world.commands) == 3 and not any(cmd.startswith("git clone") for cmd, _ in world.commands)
-    assert FAKE_TOKEN not in capsys.readouterr().out
+    assert world.commands and not any(cmd.startswith("git clone") for cmd, _ in world.commands)
+    assert SECRETS["GITHUB_TOKEN"] not in capsys.readouterr().out
 
 
 def test_nothing_runs_when_the_clone_fails(world, capsys):
@@ -104,4 +108,4 @@ def test_nothing_runs_when_the_clone_fails(world, capsys):
     world.app.run()
     out = capsys.readouterr().out
     assert len(world.commands) == 1 and "[exit code 128]" in out
-    assert out.count(f"not run: {CLONE_DIR} does not exist") == 3
+    assert out.count(f"not run: {CLONE_DIR} does not exist") >= 3

@@ -14,8 +14,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Label and metric configs | done |
 | Day-1 checks: source zip layout, class counts | done (laptop) |
 | Day-1 checks: molab disk, background process, installs | done on molab, 13 Nov (70 GiB disk test, 2 h background process, install check 7 of 7; PLAN §16) |
-| Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | not started |
-| Metrics (`eval/metrics.py`) | not started |
+| Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | written and tested on the laptop; not yet run on molab, nothing uploaded |
+| Metrics (`eval/metrics.py`) | done, with tests |
 | Expert patches | Pointcept import changes written; the rest not started |
 | Trained experts | not started |
 | Router, baselines, results | not started |
@@ -120,7 +120,7 @@ We cannot redistribute the data. To rebuild it:
 
 1. Register at [cvlibs.net](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) and get the KITTI odometry Velodyne scans (`data_odometry_velodyne.zip`).
 2. Get the labels (`data_odometry_labels.zip`) from [semantic-kitti.org](http://www.semantic-kitti.org/dataset.html).
-3. Pack and restore with `scripts/pack_data.py` and `scripts/restore_data.py` (not in the repo yet).
+3. Pack with `scripts/pack_data.py` (it reads only sequences 00-10 from the Velodyne zip, over HTTP range requests) and restore the KITTI layout with `scripts/restore_data.py`. The packed data goes to your own private Hugging Face dataset repo, named in [configs/storage.yaml](configs/storage.yaml).
 
 Licence: CC BY-NC-SA, non-commercial. Cite SemanticKITTI (Behley et al., ICCV 2019) and KITTI (Geiger et al., CVPR 2012).
 
@@ -142,7 +142,7 @@ Everything else (protocol, data pipeline, metrics, router, baselines) is our own
 What runs today:
 
     pip install pyyaml pytest numpy          # on molab: python scripts/molab/install.py
-    python -m pytest                         # split, config, class-count and molab-script tests
+    python -m pytest                         # all tests: splits, configs, data format, metrics, molab scripts
     python scripts/make_splits.py --check    # the frame lists match the protocol
     python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
 
@@ -161,10 +161,11 @@ The remaining steps are added as they are built: pack the data, train the two ex
 
     docs/PLAN.md                        the plan; single source of truth
     requirements.txt, requirements.lock packages; the lock holds the exact versions tested on molab
-    configs/                            class map and metric definitions
+    configs/                            class map, metric definitions, storage repos
     data/splits/                        split definition (YAML) and frame lists
     protocol/splits.py                  split access and the leakage guard
-    scripts/                            make_splits.py; data pipeline and molab probes to come
+    protocol/compact.py                 the compact data format (8 bytes per point)
+    scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/
     experts/                            patch files for the upstream expert code
     router/                             router, baselines, losses, training
     eval/                               metrics

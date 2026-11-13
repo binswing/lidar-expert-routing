@@ -14,7 +14,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Label and metric configs | done |
 | Day-1 checks: source zip layout, class counts | done (laptop) |
 | Day-1 checks: molab disk, background process, installs | done on molab, 13 Nov (70 GiB disk test, 2 h background process, install check 7 of 7; PLAN §16) |
-| Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | pilot on sequence 04 passed on molab, 13 Nov: packed, uploaded, restored, equal to the originals within the rounding bound (PLAN §16). Sequences 00-10 not packed yet |
+| Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | done, 13 Nov: sequences 00-10 are in the private data repo (54 shards, 23,201 scans, 2,848,639,094 points, 22.79 GB); restored on molab and checked against the split lists and the day-1 counts (PLAN §16) |
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Expert patches | Pointcept import changes written; the rest not started |
 | Trained experts | not started |

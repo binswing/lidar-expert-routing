@@ -57,8 +57,8 @@ def world(tmp_path, monkeypatch):
             if cmd.startswith("git clone"):
                 state.cloned = not state.clone_fails
                 self.returncode = 128 if state.clone_fails else 0
-            elif "pack_data.py" in cmd:
-                self.returncode = 3
+            elif cmd != "git pull" and "install.py" not in cmd:
+                self.returncode = 3                        # every command of the current task (cell 4) fails
 
         def wait(self):
             return self.returncode
@@ -96,7 +96,6 @@ def test_first_run_clones_then_runs_every_cell(world, capsys):
     install = next(i for i, cmd in enumerate(commands) if cmd.endswith("scripts/molab/install.py"))
     task = [i for i, cmd in enumerate(commands) if i > 0 and cmd != "git pull" and i != install]
     assert task and min(task) > install                    # cell 4 runs after the install of cell 3
-    assert any("pack_data.py" in commands[i] for i in task)
 
     for secret in SECRETS.values():                        # no secret reaches the output
         assert secret not in out

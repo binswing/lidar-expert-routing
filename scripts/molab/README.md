@@ -76,25 +76,17 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: pack sequences 00-10, then restore and check all of it (PLAN §12).
-# It reads 45.6 GB and uploads 22.8 GB, so run it only once that is agreed in the chat.
+# cell 4: the current task. Now: nothing to run. The data is packed (PLAN §16, 13 Nov); this only runs the tests.
 INSTALLED  # makes marimo run cell 3 first
 sh(f"{PY} -m pytest -q", cwd=REPO)
-sh(f"{PY} scripts/pack_data.py", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles expert_train router_train router_dev final_eval", cwd=REPO)
-sh(f"SEMANTICKITTI_ROOT=/tmp/data/dataset {PY} -m pytest -q tests/test_splits.py", cwd=REPO)
 ```
 
-What cell 4 does now, with times estimated from the pilot of 13 Nov (not measured for the full set):
+Earlier contents of cell 4, for the record (both are safe to repeat):
 
-| Step | What | Rough time |
-| --- | --- | --- |
-| `pytest` | the test suite | 15 s |
-| `pack_data.py` | downloads the label zip if the session is new (179 MB from a slow server), reads the scans of 00-10, uploads 53 shards; sequence 04 is already there and is skipped | up to 12 min + 31 min + 5 min |
-| `restore_data.py` | downloads all 54 shards, checks each against its sha256, writes 57 GB in KITTI layout to `/tmp/data`, checks every file and every split | a few minutes |
-| `pytest tests/test_splits.py` | the split tests, now including the frame counts on disk | seconds |
+- the pilot: `scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals`, then `scripts/restore_data.py --sequences 4 --compare-with /tmp/originals`;
+- the full data run of 13 Nov: `scripts/pack_data.py` (35 min for 53 shards), then `scripts/restore_data.py --roles expert_train router_train router_dev final_eval` (2 min, writes 57 GB to `/tmp/data`), then `SEMANTICKITTI_ROOT=/tmp/data/dataset python -m pytest -q tests/test_splits.py`.
 
-If the cell stops half-way (closed session, network error), run it again: finished shards are skipped.
+A later session gets its data with `scripts/restore_data.py --roles <the roles it needs>`.
 
 ### How marimo runs these cells
 

@@ -6,14 +6,14 @@ A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser 
 
 The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). This README is a summary; where they differ, the plan wins.
 
-## Status (12 Nov 2026)
+## Status (13 Nov 2026)
 
 | Part | State |
 | --- | --- |
 | Data protocol, split lists, leakage guard, split tests | done |
 | Label and metric configs | done |
 | Day-1 checks: source zip layout, class counts | done (laptop) |
-| Day-1 checks: molab disk, background process, installs | scripts written, not yet run on molab |
+| Day-1 checks: molab disk, background process, installs | scripts written, no molab output recorded yet |
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | not started |
 | Metrics (`eval/metrics.py`) | not started |
 | Expert patches | Pointcept import changes written; the rest not started |
@@ -131,7 +131,7 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 | Source | Licence | What we use | Our changes |
 | --- | --- | --- | --- |
 | [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
-| [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config and training loop | `experts/pointcept.patch` (not written yet) |
+| [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config and training loop | `experts/pointcept.patch` (import changes so far) |
 | [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses and training loop | `experts/cenet.patch` (not written yet) |
 | [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
 
@@ -142,7 +142,7 @@ Everything else (protocol, data pipeline, metrics, router, baselines) is our own
 What runs today:
 
     pip install pyyaml pytest numpy          # on molab: uv pip install -r requirements.txt
-    python -m pytest                         # split and config tests
+    python -m pytest                         # split, config, class-count and notebook-cell tests
     python scripts/make_splits.py --check    # the frame lists match the protocol
     python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
 

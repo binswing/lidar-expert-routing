@@ -10,6 +10,11 @@ Close the tab, come back after more than 2 hours, and run `status`.
 
 Put the log in the folder that persists between sessions: if molab kills the whole
 session, the log still shows when the last beat happened.
+
+`start` is safe to repeat. marimo re-runs cells on its own (for example when a
+notebook restarts), so if the log already holds a run, `start` only prints the
+status and starts nothing. Use `start --restart` to begin a new run on purpose; it
+is appended to the same log and `status` then reports every run.
 """
 from __future__ import annotations
 
@@ -39,7 +44,7 @@ def append(log: Path, line: str) -> None:
 def run(log: Path, hours: float, interval: float, gpu: bool) -> None:
     """The background process itself."""
     def on_signal(signum, _frame):
-        append(log, f"signal {signal.Signals(signum).name} {now()}")
+        append(log, f"signal {signal.Signals(signum).name} {now()} pid={os.getpid()}")
         sys.exit(1)
 
     for name in ("SIGTERM", "SIGHUP", "SIGINT"):
@@ -62,34 +67,105 @@ def run(log: Path, hours: float, interval: float, gpu: bool) -> None:
             t0 = time.time()
             value = float((weights @ weights).float().abs().mean())
             extra = f" gpu_ms={1000 * (time.time() - t0):.1f} gpu_ok={value == value}"
-        append(log, f"beat {beat} {now()} elapsed_s={time.time() - start:.0f}{extra}")
+        append(log, f"beat {beat} {now()} pid={os.getpid()} elapsed_s={time.time() - start:.0f}{extra}")
         beat += 1
         time.sleep(max(0.0, start + beat * interval - time.time()))
-    append(log, f"done {now()} beats={beat}")
+    append(log, f"done {now()} pid={os.getpid()} beats={beat}")
 
 
-def read_log(log: Path) -> tuple[dict, list[tuple[int, datetime.datetime]], list[str]]:
-    header: dict = {}
-    beats, others = [], []
+def read_log(log: Path) -> list[dict]:
+    """Every run in the log, oldest first: its start line, its beats and its other lines.
+
+    Every line carries the pid of the process that wrote it, so lines are matched to
+    their own run even if two runs ever wrote at the same time.
+    """
+    runs: list[dict] = []
     for line in log.read_text(encoding="utf-8").splitlines():
         parts = line.split()
+        if not parts:
+            continue
+        fields = dict(p.split("=", 1) for p in parts if "=" in p)
+        pid = int(fields.get("pid", -1))
         if parts[0] == "start":
-            header = dict(p.split("=") for p in parts[2:])
-            header["time"] = datetime.datetime.fromisoformat(parts[1])
-            beats, others = [], []  # a new run begins
-        elif parts[0] == "beat":
-            beats.append((int(parts[1]), datetime.datetime.fromisoformat(parts[2])))
+            runs.append({"time": datetime.datetime.fromisoformat(parts[1]), "pid": pid,
+                         "hours": fields.get("hours"), "interval": float(fields.get("interval", 60)),
+                         "gpu": fields.get("gpu"), "beats": [], "events": []})
+            continue
+        owner = next((r for r in reversed(runs) if r["pid"] == pid), None)
+        if owner is None:
+            continue  # a line from a process whose start line is not in this log
+        if parts[0] == "beat":
+            owner["beats"].append((int(parts[1]), datetime.datetime.fromisoformat(parts[2])))
         else:
-            others.append(line)
-    return header, beats, others
+            owner["events"].append(line)
+    return runs
 
 
 def alive(pid: int) -> bool:
+    """Is the heartbeat with this pid still running? (A new session may reuse the number for another process.)"""
+    if pid <= 0:
+        return False
+    if Path("/proc/self").exists():  # Linux (molab)
+        try:
+            return b"heartbeat.py" in Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return False
+    if os.name == "nt":  # laptop smoke tests only; os.kill(pid, 0) would end the process on Windows
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out.split()
     try:
         os.kill(pid, 0)
         return True
     except OSError:
         return False
+
+
+def stop_last_run(log: Path) -> None:
+    """End the newest run if it is still going, so two runs never write to the log at the same time."""
+    runs = read_log(log) if log.exists() else []
+    pid = runs[-1]["pid"] if runs else -1
+    if not alive(pid):
+        print(f"no heartbeat is running (last pid: {pid})")
+        return
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.time() + 15
+    while alive(pid) and time.time() < deadline:
+        time.sleep(0.2)
+    print(f"stopped pid {pid}" if not alive(pid) else f"pid {pid} did not stop within 15 s")
+
+
+def print_status(log: Path) -> None:
+    runs = read_log(log)
+    print("=== heartbeat status ===")
+    print(f"now:        {now()}")
+    print(f"log:        {log}  ({len(runs)} run{'s' if len(runs) != 1 else ''})")
+    if not runs:
+        print("no run has written to the log yet (a run that was just started needs a few seconds).")
+    for number, r in enumerate(runs, 1):
+        last = number == len(runs)
+        print(f"--- run {number} ---")
+        print(f"started:    {r['time']}  (pid {r['pid']}, gpu={r['gpu']}, planned {r['hours']} h)")
+        lived = 0.0
+        if r["beats"]:
+            times = [t for _, t in r["beats"]]
+            gaps = [(b - a).total_seconds() for a, b in zip(times, times[1:])]
+            lived = (times[-1] - r["time"]).total_seconds()
+            print(f"last beat:  {times[-1]}  (beat {r['beats'][-1][0]}, {lived / 3600:.2f} h after the start)")
+            print(f"beats:      {len(times)}; largest gap {max(gaps, default=0):.0f} s (expected {r['interval']:.0f} s)")
+            late = [(str(times[i]), round(g)) for i, g in enumerate(gaps) if g > 3 * r["interval"]]
+            if late:
+                print(f"pauses longer than 3 intervals (start, seconds): {late[:10]}")
+        for line in r["events"]:
+            print(f"event:      {line}")
+        running = last and alive(r["pid"])
+        if last:
+            print(f"process:    {'still running' if running else 'not running'}")
+        print(f"check (d):  survived {lived / 3600:.2f} h in the background;",
+              "target of 2 h met" if lived >= 7200 else "2 h not reached" + (" yet" if running else ""))
+    errors = Path(str(log) + ".out")
+    if errors.exists() and errors.stat().st_size:
+        print("--- output of the background process (errors, if any) ---")
+        print(errors.read_text(encoding="utf-8", errors="replace")[-2000:])
 
 
 def main() -> int:
@@ -99,6 +175,8 @@ def main() -> int:
     parser.add_argument("--hours", type=float, default=4.0)
     parser.add_argument("--interval", type=float, default=60.0, help="seconds between beats")
     parser.add_argument("--gpu", action="store_true", help="also do a small GPU computation at every beat")
+    parser.add_argument("--restart", action="store_true", help="start: begin a new run although the log has one")
+    parser.add_argument("--wait", type=float, default=120.0, help="start: seconds to wait for the first beat")
     args = parser.parse_args()
     log = args.log.resolve()
 
@@ -107,6 +185,12 @@ def main() -> int:
         return 0
 
     if args.command == "start":
+        if log.exists() and read_log(log) and not args.restart:
+            print("The log already holds a run, so nothing was started (use --restart for a new run).")
+            print_status(log)
+            return 0
+        if args.restart:
+            stop_last_run(log)
         log.parent.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(Path(__file__).resolve()), "_run", "--log", str(log),
                "--hours", str(args.hours), "--interval", str(args.interval)] + (["--gpu"] if args.gpu else [])
@@ -114,42 +198,32 @@ def main() -> int:
             # start_new_session detaches the process from this cell, so it outlives it
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
         print(f"started pid {proc.pid}; log: {log}")
-        print("Now make sure no cell is running, close the tab, and run `status` after more than 2 hours.")
-        return 0
+        known = len(read_log(log)) if log.exists() else 0
+        deadline = time.time() + args.wait
+        while time.time() < deadline and proc.poll() is None:  # wait until the new run has written its first beat
+            runs = read_log(log) if log.exists() else []
+            if len(runs) > known and runs[-1]["beats"]:
+                print(f"first beat written at {runs[-1]['beats'][0][1]}")
+                print("Now make sure no cell is running, close the tab, and run `status` after more than 2 hours.")
+                return 0
+            time.sleep(0.5)
+        died = proc.poll() is not None
+        print(f"FAILED: the background process {'stopped' if died else 'wrote no beat'} within {args.wait:.0f} s.")
+        if log.exists():
+            print_status(log)
+        else:
+            print(Path(str(log) + ".out").read_text(encoding="utf-8", errors="replace")[-2000:])
+        return 1
 
     if not log.exists():
         print(f"no log at {log}. If it was in a non-persistent folder, the session was reset.")
         return 1
-    header, beats, others = read_log(log)
-    pid = int(header.get("pid", -1))
 
     if args.command == "stop":
-        if alive(pid):
-            os.kill(pid, signal.SIGTERM)
-            print(f"stopped pid {pid}")
-        else:
-            print(f"pid {pid} is not running")
+        stop_last_run(log)
         return 0
 
-    interval = float(header.get("interval", 60))
-    print("=== heartbeat status ===")
-    print(f"now:        {now()}")
-    print(f"started:    {header.get('time')}  (pid {pid}, gpu={header.get('gpu')}, planned {header.get('hours')} h)")
-    if beats:
-        times = [t for _, t in beats]
-        gaps = [(b - a).total_seconds() for a, b in zip(times, times[1:])]
-        lived = (times[-1] - header["time"]).total_seconds()
-        print(f"last beat:  {times[-1]}  (beat {beats[-1][0]}, {lived / 3600:.2f} h after the start)")
-        print(f"beats:      {len(beats)}; largest gap {max(gaps, default=0):.0f} s (expected {interval:.0f} s)")
-        late = [(str(times[i]), round(g)) for i, g in enumerate(gaps) if g > 3 * interval]
-        if late:
-            print(f"pauses longer than 3 intervals (start, seconds): {late[:10]}")
-    for line in others:
-        print(f"event:      {line}")
-    print(f"process:    {'still running' if alive(pid) else 'not running'}")
-    if beats:
-        print(f"check (d):  survived {lived / 3600:.2f} h in the background;", "target of 2 h met" if lived >= 7200 else
-              "not yet 2 h")
+    print_status(log)
     return 0
 
 

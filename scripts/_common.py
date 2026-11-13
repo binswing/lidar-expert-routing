@@ -20,6 +20,18 @@ def load_dotenv(path: Path = REPO / ".env") -> None:
             os.environ.setdefault(key.strip(), value.strip())
 
 
+SECRET_VARIABLES = ("GITHUB_TOKEN", "HF_TOKEN", "KITTI_VELODYNE_URL")
+
+
+def mask_secrets(text: str) -> str:
+    """Replace the value of every secret environment variable with *** before text is printed or saved."""
+    for name in SECRET_VARIABLES:
+        value = os.environ.get(name, "").strip()
+        if value:
+            text = text.replace(value, f"***{name}***")
+    return text
+
+
 def results_dir(name: str) -> Path:
     path = RESULTS / name
     path.mkdir(parents=True, exist_ok=True)

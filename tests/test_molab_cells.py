@@ -49,8 +49,8 @@ def world(tmp_path, monkeypatch):
     app = load_notebook(tmp_path)  # needs the real subprocess, so it comes before the fakes
     state = SimpleNamespace(app=app, commands=[], cloned=False, clone_fails=False)
 
-    class FakePopen:
-        def __init__(self, cmd, cwd=None, **_):
+    class FakeProcess:
+        def __init__(self, cmd, cwd):
             state.commands.append((cmd, cwd))
             self.stdout = iter(["a line that repeats the secrets " + " ".join(SECRETS.values()) + "\n"])
             self.returncode = 0
@@ -63,10 +63,19 @@ def world(tmp_path, monkeypatch):
         def wait(self):
             return self.returncode
 
+    real_popen = subprocess.Popen
+
+    def fake_popen(cmd, *args, **kwargs):
+        """Fake only the notebook's own shell commands. Libraries start processes too: on molab
+        marimo imports matplotlib, which runs `fc-list` to find fonts. Those stay real."""
+        if isinstance(cmd, str) and kwargs.get("shell"):
+            return FakeProcess(cmd, kwargs.get("cwd"))
+        return real_popen(cmd, *args, **kwargs)
+
     real_isdir = os.path.isdir
     monkeypatch.setattr(os.path, "isdir", lambda path: state.cloned if path == CLONE_DIR else real_isdir(path))
     monkeypatch.setattr(urllib.request, "urlopen", lambda request: SimpleNamespace(status=200))
-    monkeypatch.setattr(subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, f"  {value}\n")
     return state
@@ -94,6 +103,14 @@ def test_first_run_clones_then_runs_every_cell(world, capsys):
     assert "***" in out
     assert "GitHub accepts the token: 200" in out
     assert "[exit code 3]" in out                          # a failing command is reported
+
+
+def test_only_the_notebook_commands_are_faked(world):
+    """What failed on molab on 13 Nov: a library started a process (a list, not a shell string) during the run."""
+    assert subprocess.check_output([sys.executable, "-c", "print('real')"]).strip() == b"real"
+    assert world.commands == []                            # not recorded as a notebook command
+    world.app.run()
+    assert world.commands and all(isinstance(cmd, str) for cmd, _ in world.commands)
 
 
 def test_later_runs_do_not_clone_again(world, capsys):

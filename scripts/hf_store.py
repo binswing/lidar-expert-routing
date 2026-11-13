@@ -86,12 +86,22 @@ def listing(kind: str) -> list[str]:
     return retried(lambda: client.list_repo_files(repo_id, repo_type=repo_type), f"listing {repo_id}")
 
 
-def upload(kind: str, local_path: Path, path_in_repo: str) -> None:
+def upload(kind: str, files: dict[str, Path]) -> None:
+    """Upload files, given as {path in the repo: local file}, in one commit: all of them appear, or none.
+
+    One commit for several files also keeps the number of commits low; Hugging Face limits commits per hour.
+    """
+    from huggingface_hub import CommitOperationAdd
+
     repo_id, repo_type = repo(kind)
     client = api()
-    retried(lambda: client.upload_file(path_or_fileobj=str(local_path), path_in_repo=path_in_repo, repo_id=repo_id,
-                                       repo_type=repo_type, commit_message=f"add {path_in_repo}"),
-            f"uploading {path_in_repo}")
+    names = sorted(files)
+
+    def commit():  # the operations are built again for every attempt
+        operations = [CommitOperationAdd(path_in_repo=name, path_or_fileobj=str(files[name])) for name in names]
+        return client.create_commit(repo_id, operations, commit_message="add " + ", ".join(names), repo_type=repo_type)
+
+    retried(commit, f"uploading {names[0]}")
 
 
 def download(kind: str, path_in_repo: str, local_dir: Path) -> Path:

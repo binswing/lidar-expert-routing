@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
 import json
 import os
-import shutil
 import sys
 import threading
 import time
@@ -76,19 +76,51 @@ class Source:
                 time.sleep(5 * attempt)
 
 
-def fetch_labels(source: str, folder: Path) -> Path:
-    """The label zip as a local file: a given path, or one download of the 179 MB zip."""
+def fetch_labels(source: str, folder: Path, attempts: int = 6, timeout: float = 60) -> Path:
+    """The label zip as a local file: a given path, or one download of the 179 MB zip.
+
+    The download took 12 minutes on molab (13 Nov). So a connection that stalls for `timeout`
+    seconds or breaks is opened again, and the download continues where it stopped.
+    """
     if not source.startswith(("http://", "https://")):
         return Path(source)
     target = folder / "data_odometry_labels.zip"
     if target.exists() and zipfile.is_zipfile(target):
         return target
     folder.mkdir(parents=True, exist_ok=True)
-    print("label zip: downloading (179 MB) ...", flush=True)
-    start = time.time()
-    with urllib.request.urlopen(source) as response, open(str(target) + ".part", "wb") as f:
-        shutil.copyfileobj(response, f, length=2**22)
-    os.replace(str(target) + ".part", target)
+    part = Path(str(target) + ".part")
+    print("label zip: downloading (179 MB; this server is slow, it took 12 minutes on molab on 13 Nov) ...", flush=True)
+    start = shown = time.time()
+    for attempt in range(1, attempts + 1):
+        have = part.stat().st_size if part.exists() else 0
+        total, problem, code = None, "the connection closed early", None
+        try:
+            request = urllib.request.Request(source, headers={"Range": f"bytes={have}-"} if have else {})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                if have and response.status != 206:  # the server ignored the Range header: start from the beginning
+                    have = 0
+                length = response.headers.get("Content-Length")
+                total = have + int(length) if length else None
+                with open(part, "ab" if have else "wb") as f:
+                    while chunk := response.read(2**20):
+                        f.write(chunk)
+                        if time.time() - shown > 60:
+                            shown = time.time()
+                            print(f"label zip: {f.tell() / MB:.0f} MB after {shown - start:.0f} s", flush=True)
+        except (OSError, http.client.HTTPException) as err:  # includes timeouts and HTTP errors
+            code = getattr(err, "code", None)
+            problem = f"{type(err).__name__} {code or ''}".strip()
+        size = part.stat().st_size if part.exists() else 0
+        if size and total in (None, size) and zipfile.is_zipfile(part):
+            break
+        if size and (total == size or code == 416):  # all bytes are there but it is not a zip file: start from zero
+            problem = "the downloaded file is not a zip file"
+            part.unlink()
+        if attempt == attempts:
+            raise RuntimeError(f"label zip: download failed {attempts} times, last problem: {problem}")
+        print(f"label zip: {problem} at {size / MB:.0f} MB; continuing (attempt {attempt + 1} of {attempts})", flush=True)
+        time.sleep(5 * attempt)
+    os.replace(part, target)
     print(f"label zip: {target.stat().st_size / MB:.0f} MB downloaded in {time.time() - start:.0f} s", flush=True)
     return target
 
@@ -156,7 +188,8 @@ def build_manifest(descriptions: list[dict]) -> dict:
         mine = sorted((d for d in descriptions if d["sequence"] == seq), key=lambda d: d["shard"])
         frames = sum(d["frames"] for d in mine)
         sequences[f"{seq:02d}"] = {"shards": len(mine), "frames": frames, "points": sum(d["points"] for d in mine),
-                                   "complete": frames == expected[seq] and not any(d["partial"] for d in mine)}
+                                   "complete": frames == expected[seq] and not any(d["partial"] for d in mine),
+                                   "label_points": np.sum([d["label_points"] for d in mine], axis=0).tolist()}
     return {
         "format_version": compact.FORMAT_VERSION, "frames_per_shard": compact.FRAMES_PER_SHARD,
         "sequences": sequences,
@@ -229,8 +262,8 @@ def main() -> int:
                     f"max xyz error {description['max_xyz_error_cm']:.4f} cm")
             if upload:
                 t0 = time.time()
-                hf_store.upload("data", path, name)
-                hf_store.upload("data", side, Path(name).with_suffix(".json").as_posix())  # last: it marks the shard done
+                # one commit: the .json, which marks the shard as done, can never be there without its shard
+                hf_store.upload("data", {name: path, Path(name).with_suffix(".json").as_posix(): side})
                 upload_seconds += time.time() - t0
                 upload_bytes += description["bytes"]
                 line += f" | uploaded {description['bytes'] / MB:.0f} MB in {time.time() - t0:.1f} s"
@@ -253,7 +286,7 @@ def main() -> int:
     manifest = build_manifest(list(descriptions.values()))
     write_json(args.out / "manifest.json", manifest)
     if upload:
-        hf_store.upload("data", args.out / "manifest.json", "manifest.json")
+        hf_store.upload("data", {"manifest.json": args.out / "manifest.json"})
 
     seconds = time.time() - started
     read_bytes = sum(d["source_scan_bytes"] for d in done)
@@ -286,14 +319,20 @@ def main() -> int:
         print(f"read+convert: {read_bytes / MB / read_seconds:.0f} MB/s of source with {args.workers} readers")
         everything = sum(info.file_size for info in source.zips()[0].infolist()
                          if (m := SCAN_RE.match(info.filename)) and int(m.group(1)) in splits.frames_per_sequence())
-        estimate = f"estimate for all of 00-10 at these rates: read+convert {everything / 1e9:.1f} GB in "                    f"{everything / (read_bytes / read_seconds) / 60:.0f} min"
+        estimate = (f"estimate for all of 00-10 at these rates: read+convert {everything / 1e9:.1f} GB in "
+                    f"{everything / (read_bytes / read_seconds) / 60:.0f} min")
         if upload and upload_seconds:
             print(f"upload: {upload_bytes / MB / upload_seconds:.0f} MB/s")
             compact_total = everything / read_bytes * report["compact_bytes"]
             estimate += f", upload {compact_total / 1e9:.1f} GB in {compact_total / (upload_bytes / upload_seconds) / 60:.0f} min"
         print(estimate + " (an estimate from this run, not a measurement)")
-    print(f"repo manifest: {manifest['sequences']}")
-    print(f"all of 00-10 in the repo: {manifest['complete']}")
+    print(f"\n=== manifest: what is in {'the repo' if upload else args.out} now ===")
+    for seq, info in manifest["sequences"].items():
+        print(f"seq {seq}: {info['shards']} shards, {info['frames']} frames, {info['points']:,} points, "
+              f"{'complete' if info['complete'] else 'NOT complete'} | points per mapped label: {info['label_points']}")
+    print(f"total: {sum(s['frames'] for s in manifest['sequences'].values())} frames, "
+          f"{sum(s['points'] for s in manifest['sequences'].values()):,} points")
+    print(f"all of 00-10 there: {manifest['complete']}")
     return 0
 
 

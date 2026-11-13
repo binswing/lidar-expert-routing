@@ -18,20 +18,46 @@ Run these as separate cells, in this order. The helper prints each command's out
 
 ```python
 # cell 1: helper + get the code. The repo is private, so this needs a GitHub token
-# stored as the molab secret GITHUB_TOKEN (a fine-grained token with read access to this repo).
-import os, subprocess
+# stored as the molab secret GITHUB_TOKEN (see "GitHub token" below).
+import os, subprocess, urllib.request, urllib.error
+
+TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
 def sh(cmd, cwd=None):
-    print(f"$ {cmd.replace(os.environ.get('GITHUB_TOKEN', '~'), '***')}")
     out = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
-    print(out.stdout + out.stderr)
+    text = f"$ {cmd}\n{out.stdout}{out.stderr}"
+    print(text.replace(TOKEN, "***") if TOKEN else text)  # the token is never printed
+
+def github(path):
+    request = urllib.request.Request("https://api.github.com" + path,
+                                     headers={"Authorization": "Bearer " + TOKEN, "User-Agent": "python"})
+    try:
+        return urllib.request.urlopen(request).status
+    except urllib.error.HTTPError as err:
+        return err.code
+
+print("token length:", len(TOKEN), "| starts with:", TOKEN[:4] or "(empty)")
+print("GitHub accepts the token:", github("/user"), "(200 = yes, 401 = no)")
+print("token can read the repo: ", github("/repos/binswing/LiDAR_seg_test"), "(200 = yes, 404 = no)")
 
 REPO = "/tmp/LiDAR_seg_test"
 if not os.path.isdir(REPO):
-    sh(f"git clone https://x-access-token:{os.environ['GITHUB_TOKEN']}@github.com/binswing/LiDAR_seg_test.git {REPO}")
+    sh(f"git clone https://x-access-token:{TOKEN}@github.com/binswing/LiDAR_seg_test.git {REPO}")
 else:
     sh("git pull", cwd=REPO)
 ```
+
+### GitHub token
+
+The three lines printed before the clone tell you what is wrong if it fails:
+
+| Printed | Meaning | Fix |
+| --- | --- | --- |
+| starts with `(empty)` | molab does not expose the secret | add the secret named exactly `GITHUB_TOKEN`, then restart the notebook |
+| accepts the token: 401 | GitHub does not know this value | it is not a token (a password does not work), or it was mistyped, expired or revoked: create a new one |
+| can read the repo: 404 | the token is valid but has no access to this repo | recreate it with the settings below |
+
+To create the token: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Resource owner `binswing`; Repository access "Only select repositories" → `LiDAR_seg_test`; Repository permissions → Contents: Read-only. Copy the value (it starts with `github_pat_`) into the molab secret. It is shown only once.
 
 ```python
 # cell 2: what does the machine have? (read-only)

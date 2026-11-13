@@ -13,7 +13,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Data protocol, split lists, leakage guard, split tests | done |
 | Label and metric configs | done |
 | Day-1 checks: source zip layout, class counts | done (laptop) |
-| Day-1 checks: molab disk, background process, installs | scripts written, no molab output recorded yet |
+| Day-1 checks: molab disk, background process, installs | done on molab, 13 Nov (70 GiB disk test, 2 h background process, install check 7 of 7; PLAN §16) |
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | not started |
 | Metrics (`eval/metrics.py`) | not started |
 | Expert patches | Pointcept import changes written; the rest not started |
@@ -141,8 +141,8 @@ Everything else (protocol, data pipeline, metrics, router, baselines) is our own
 
 What runs today:
 
-    pip install pyyaml pytest numpy          # on molab: uv pip install -r requirements.txt
-    python -m pytest                         # split, config, class-count and notebook-cell tests
+    pip install pyyaml pytest numpy          # on molab: python scripts/molab/install.py
+    python -m pytest                         # split, config, class-count and molab-script tests
     python scripts/make_splits.py --check    # the frame lists match the protocol
     python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
 
@@ -160,6 +160,7 @@ The remaining steps are added as they are built: pack the data, train the two ex
 ## Repository layout
 
     docs/PLAN.md                        the plan; single source of truth
+    requirements.txt, requirements.lock packages; the lock holds the exact versions tested on molab
     configs/                            class map and metric definitions
     data/splits/                        split definition (YAML) and frame lists
     protocol/splits.py                  split access and the leakage guard

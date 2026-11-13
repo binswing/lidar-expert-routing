@@ -1,6 +1,7 @@
-# molab ships torch 2.11.0+cu130 for the Blackwell GPU. Do NOT reinstall it.
-# Install with `python scripts/molab/install.py`, which pins the installed torch
-# build in a constraints file so no dependency can replace it.
+# molab ships torch 2.11.0+cu130 for the Blackwell GPU; no other torch build is tested.
+# Install with `python scripts/molab/install.py`. It constrains every package to the
+# versions in requirements.lock (the set that passed the molab checks) and fails if
+# the version or CUDA build of torch changes.
 torch==2.11.0
 spconv-cu126==2.3.8
 numpy

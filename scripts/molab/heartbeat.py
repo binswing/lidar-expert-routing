@@ -77,7 +77,8 @@ def read_log(log: Path) -> list[dict]:
     """Every run in the log, oldest first: its start line, its beats and its other lines.
 
     Every line carries the pid of the process that wrote it, so lines are matched to
-    their own run even if two runs ever wrote at the same time.
+    their own run even if two runs ever wrote at the same time. Lines without a pid
+    (written by the first version of this script) belong to the newest run.
     """
     runs: list[dict] = []
     for line in log.read_text(encoding="utf-8").splitlines():
@@ -85,13 +86,13 @@ def read_log(log: Path) -> list[dict]:
         if not parts:
             continue
         fields = dict(p.split("=", 1) for p in parts if "=" in p)
-        pid = int(fields.get("pid", -1))
+        pid = int(fields["pid"]) if "pid" in fields else None
         if parts[0] == "start":
-            runs.append({"time": datetime.datetime.fromisoformat(parts[1]), "pid": pid,
+            runs.append({"time": datetime.datetime.fromisoformat(parts[1]), "pid": pid if pid is not None else -1,
                          "hours": fields.get("hours"), "interval": float(fields.get("interval", 60)),
                          "gpu": fields.get("gpu"), "beats": [], "events": []})
             continue
-        owner = next((r for r in reversed(runs) if r["pid"] == pid), None)
+        owner = next((r for r in reversed(runs) if pid in (None, r["pid"])), None)
         if owner is None:
             continue  # a line from a process whose start line is not in this log
         if parts[0] == "beat":

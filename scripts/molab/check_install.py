@@ -114,7 +114,7 @@ def spconv_once(amp: bool) -> float:
     grads = [p.grad for p in net.parameters()]
     assert out.features.shape == (len(coords), 16), out.features.shape
     assert torch.isfinite(loss) and all(g is not None and torch.isfinite(g).all() for g in grads)
-    return float(loss)
+    return float(loss.detach())
 
 
 @step("3 spconv forward and backward on the GPU")

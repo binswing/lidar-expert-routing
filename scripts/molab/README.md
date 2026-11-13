@@ -6,7 +6,7 @@ These scripts record the molab hardware and run the day-1 checks of docs/PLAN.md
 | --- | --- | --- | --- |
 | `day1.py` | runs the five scripts below in this order and prints one report | see below | about 10 min |
 | `probe_env.py` | hardware, disks, installed packages | no | seconds |
-| `install.py` | installs `requirements.txt` with the preinstalled torch pinned | installs packages | 1-3 min |
+| `install.py` | installs `requirements.txt` at the versions in `requirements.lock`; fails if torch's version or CUDA build changes | installs packages | about 1 min |
 | `check_install.py` | (e) GPU, spconv, patched Pointcept imports, a few SpUNet steps on synthetic scans | clones Pointcept into `/tmp/upstream` | 2-5 min |
 | `disk_test.py` | (c) writes, verifies and deletes 70 GiB | temporary files | 2-5 min |
 | `heartbeat.py` | (d) background process survival | one small log in the persistent folder | more than 2 h, unattended |
@@ -86,7 +86,12 @@ After cell 3 has finished: make sure no cell is running, close the tab, come bac
 
 ### Sending the results back
 
-Copy everything cell 3 printed, from the first `#####` line to the end, and paste it into the chat or into a text file in `scripts/molab/result/`. Do the same for cell 4 later. marimo's "download as Markdown" does not work for this: it saves the code of the cells but not what they printed. The same report is also saved on molab as `/tmp/LiDAR_seg_test/results/day1/day1_report.txt`.
+Either way works:
+
+- Download the notebook as a Jupyter notebook (`.ipynb`) and save it in `scripts/molab/result/`. That file keeps what the cells printed. The Markdown download does not: it holds only the code.
+- Or copy everything cell 3 printed, from the first `#####` line to the end, and paste it into the chat. Do the same for cell 4 later.
+
+`scripts/molab/result/` is git-ignored. The report of cell 3 is also saved on molab as `/tmp/LiDAR_seg_test/results/day1/day1_report.txt`.
 
 ### GitHub token
 

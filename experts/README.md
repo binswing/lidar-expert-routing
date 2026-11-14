@@ -2,9 +2,9 @@
 
 Upstream code is never copied into this repo. Each expert is a pinned upstream commit plus one patch file kept here, so every change to upstream code is visible as a diff. Everything else an expert needs (config changes, launcher, output writer) is our own code in this repo.
 
-| Expert | Upstream | Licence | Pinned commit | Patch | Status (13 Nov) |
+| Expert | Upstream | Licence | Pinned commit | Patch | Status (14 Nov) |
 | --- | --- | --- | --- | --- | --- |
-| SpUNet (voxel) | [Pointcept](https://github.com/Pointcept/Pointcept), `configs/semantic_kitti/semseg-spunet-v1m1-0-base.py` | MIT | `77f87abe69bf098ebccf3e9b08400963954af6ac` (main, 2 Nov 2026) | `pointcept.patch` | written and tested on a laptop GPU with synthetic scans; not yet run on molab or on real data |
+| SpUNet (voxel) | [Pointcept](https://github.com/Pointcept/Pointcept), `configs/semantic_kitti/semseg-spunet-v1m1-0-base.py` | MIT | `77f87abe69bf098ebccf3e9b08400963954af6ac` (main, 2 Nov 2026) | `pointcept.patch` | code done; on molab, 14 Nov: epoch 1 of 50 trained (6.1 min), alignment test passed on 10 frames. Full run not started |
 | CENet (range image) | [CENet](https://github.com/huixiancheng/CENet) | MIT | to be pinned | `cenet.patch` | not written yet |
 
 Get the patched checkout (clone, pinned commit, patch; safe to repeat):

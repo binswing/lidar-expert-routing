@@ -10,12 +10,13 @@ These scripts record the molab hardware and run the day-1 checks of docs/PLAN.md
 | `check_install.py` | (e) GPU, spconv, patched Pointcept imports, a few SpUNet steps on synthetic scans | clones Pointcept into `/tmp/upstream` | 2-5 min |
 | `disk_test.py` | (c) writes, verifies and deletes 70 GiB | temporary files | 2-5 min |
 | `heartbeat.py` | (d) background process survival | one small log in the persistent folder | more than 2 h, unattended |
+| `job.py` | not a check: starts, shows and stops a long command as a background job | a log and a job record in the folder given by `--dir` | as long as the command |
 
 Checks (a) and (b) are `scripts/check_zips.py` and `scripts/class_counts.py`. They need no GPU and were run on the laptop.
 
 ## Cells to run on molab
 
-The notebook has four cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the command of the current task. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
+The notebook has five cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the commands of the current task and cell 5 shows the state of a background job. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
 
 ```python
 # cell 1: setup. Runs once per session. The repo is private, so this needs a GitHub
@@ -76,34 +77,37 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the voxel expert, SpUNet: checks, then its first training epoch (PLAN §5.1).
+# cell 4: the current task. Now: the full training run of the voxel expert, SpUNet, as a background job (PLAN §5.1).
+# About 5 hours on the GPU. Start it only once that is agreed in the chat.
 INSTALLED  # makes marimo run cell 3 first
 sh(f"{PY} -m experts.upstream", cwd=REPO)
 sh(f"{PY} -m pytest -q", cwd=REPO)
 sh(f"{PY} scripts/restore_data.py --roles expert_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/data_extent.py", cwd=REPO)
-sh(f"{PY} scripts/train_spunet.py --until-epoch 1", cwd=REPO)
-sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10", cwd=REPO)
-sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_dev", cwd=REPO)
+sh(f"{PY} scripts/molab/job.py start --name spunet --dir {PERSIST}/jobs -- {PY} scripts/train_spunet.py", cwd=REPO)
+sh(f"{PY} scripts/data_extent.py", cwd=REPO)  # runs beside the training job; adds the count of labels beyond 50 m
 ```
 
-What cell 4 does now:
+```python
+# cell 5: look at the background job. Run it whenever you want to see how far it is.
+# When it shows "ended ..., exit code 0", download the notebook as: 05_spunet_full_run.ipynb
+INSTALLED
+sh(f"{PY} scripts/molab/job.py status --name spunet --dir {PERSIST}/jobs --lines 15", cwd=REPO)
+sh(f"grep -h 'done:' {PERSIST}/jobs/spunet.log | tail -60", cwd=REPO)
+```
 
-| Step | What | Rough time |
-| --- | --- | --- |
-| `experts.upstream` | clones Pointcept at the pinned commit and applies our patch | seconds |
-| `pytest` | the test suite; it now includes a tiny SpUNet training run on synthetic scans | 1-3 min |
-| `restore_data.py` | writes `expert_train` and `router_dev` (40 GB) to `/tmp/data` | about 2 min |
-| `data_extent.py` | reads all 54 shards again; reports how far the points reach and checks that our clip box moves none | a few minutes, not measured |
-| `train_spunet.py --until-epoch 1` | the first epoch of the 50-epoch schedule on the real data (1,269 steps), then uploads the checkpoint (about 0.5 GB). This is the timing run | not measured yet; the GPU part alone was about 4 min in the day-1 rehearsal |
-| `dump_spunet.py`, `check_dumps.py` | per-point outputs for 10 `router_dev` scans from that checkpoint, then the alignment test | under a minute |
+What cells 4 and 5 do now:
 
-Running the cell again does not train a second epoch: `--until-epoch 1` is already reached, and every other step skips what is done. To leave out the timing run, delete the last three lines.
+- Cell 4 prepares the session (patched Pointcept, tests, data on disk) and starts `scripts/train_spunet.py` as a background job. The job continues the run `spunet-v1` from its last checkpoint in the private checkpoint repo (epoch 1 was trained on 14 Nov) and uploads a checkpoint after every epoch. The cell returns after about half a minute; the job keeps running when the cell has finished and the tab is closed.
+- Cell 5 shows whether the job is running, the last lines of its log, and one line per finished epoch.
+- If cell 5 says `not running` before epoch 50 is done (for example because molab ended the session), run cell 4 again: it restores the data if needed and the job carries on from the last uploaded checkpoint. At most one epoch (6 minutes) is lost.
+- Running cell 4 while the job is running starts nothing new.
+- To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name spunet --dir {PERSIST}/jobs", cwd=REPO)`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
 - the pilot: `scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals`, then `scripts/restore_data.py --sequences 4 --compare-with /tmp/originals`;
-- the full data run of 13 Nov: `scripts/pack_data.py` (35 min for 53 shards), then `scripts/restore_data.py --roles expert_train router_train router_dev final_eval` (2 min, writes 57 GB to `/tmp/data`), then `SEMANTICKITTI_ROOT=/tmp/data/dataset python -m pytest -q tests/test_splits.py`.
+- the full data run of 13 Nov: `scripts/pack_data.py` (35 min for 53 shards), then `scripts/restore_data.py --roles expert_train router_train router_dev final_eval` (2 min, writes 57 GB to `/tmp/data`), then `SEMANTICKITTI_ROOT=/tmp/data/dataset python -m pytest -q tests/test_splits.py`;
+- the SpUNet check of 14 Nov: `scripts/data_extent.py`, `scripts/train_spunet.py --until-epoch 1`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts spunet --roles router_dev`.
 
 A later session gets its data with `scripts/restore_data.py --roles <the roles it needs>`.
 
@@ -131,6 +135,16 @@ Either way works:
 
 - Download the notebook as a Jupyter notebook (`.ipynb`) and save it in `scripts/molab/result/`. That file keeps what the cells printed. The Markdown download does not: it holds only the code.
 - Or copy everything cell 4 printed and paste it into the chat.
+
+File names: a running number and what the run was, `NN_what.ipynb`. The name for the current run is in the comment at the top of cell 4 or 5. So far (the first four were named before this rule):
+
+| File | Run |
+| --- | --- |
+| `task2.ipynb` | day-1 checks (c), (d), (e), 13 Nov |
+| `day_1_checks.ipynb` | data pipeline pilot on sequence 04, 13 Nov |
+| `data.ipynb` | sequences 00-10 packed and restored, 13 Nov |
+| `SpUNet_check.ipynb` | SpUNet checks and first epoch, 14 Nov |
+| `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50 (next) |
 
 `scripts/molab/result/` is git-ignored.
 

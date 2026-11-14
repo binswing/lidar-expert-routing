@@ -6,7 +6,7 @@ A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser 
 
 The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). This README is a summary; where they differ, the plan wins.
 
-## Status (13 Nov 2026)
+## Status (14 Nov 2026)
 
 | Part | State |
 | --- | --- |
@@ -16,9 +16,9 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Day-1 checks: molab disk, background process, installs | done on molab, 13 Nov (70 GiB disk test, 2 h background process, install check 7 of 7; PLAN §16) |
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | done, 13 Nov: sequences 00-10 are in the private data repo (54 shards, 23,201 scans, 2,848,639,094 points, 22.79 GB); restored on molab and checked against the split lists and the day-1 counts (PLAN §16) |
 | Metrics (`eval/metrics.py`) | done, with tests |
-| Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | written; tested on a laptop GPU with synthetic scans (train, stop, resume, outputs, check). Not yet run on molab or on real data |
+| Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; on molab, 14 Nov: clip-box check passed, epoch 1 of 50 trained in 6.1 min, alignment test passed on 10 frames (PLAN §16) |
 | Range expert (CENet) patch | not started |
-| Trained experts | not started |
+| Trained experts | SpUNet: epoch 1 of 50 done; the full run (about 5 h) is proposed and waits for approval. CENet: not started |
 | Router, baselines, results | not started |
 
 No experiment has been run yet, so this repo contains no results.

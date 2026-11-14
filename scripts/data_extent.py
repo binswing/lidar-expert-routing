@@ -10,7 +10,8 @@ clamp nothing. From the packed data this script reports, per role,
     labelled points;
   - how many labelled points upstream's box would have moved;
   - how many points our box moves, which must be 0 for every role;
-  - the share of labelled points in each range bin of configs/metrics.yaml.
+  - the share of labelled points in each range bin of configs/metrics.yaml, and how many
+    labelled points lie farther than 50 m.
 
 Reads the shards from the private data repo (or from --shards DIR). Only counts are
 computed; no model is involved and no label of any role is used for a decision.
@@ -34,6 +35,10 @@ from experts import spunet  # noqa: E402
 from protocol import compact, splits  # noqa: E402
 from scripts import hf_store  # noqa: E402
 from scripts._common import REPO, results_dir, run_masked, write_json  # noqa: E402
+
+
+# In some sequences no point farther than about 50 m has a label (found on 14 Nov); counted per role below.
+LABEL_LIMIT_M = 50.05
 
 
 def outside(xyz_cm: np.ndarray, box_m: tuple) -> np.ndarray:
@@ -62,6 +67,7 @@ def shard_stats(shard: dict, range_edges: list[float]) -> dict:
         "labelled_beyond_35_2_m_in_x_or_y": int((outside(xyz[:, :2], (-35.2, -35.2, 35.2, 35.2)) & labelled).sum()),
         "all_moved_by_our_box": int(ours_moves.sum()),
         "labelled_per_range_bin": np.histogram(distance[labelled], bins=range_edges)[0].tolist(),
+        "labelled_beyond_50_m": int((distance[labelled] > LABEL_LIMIT_M).sum()),
         "largest_frame": (float(frame_extent.max()), int(shard["sequence"]), int(shard["frames"][frame_extent.argmax()])),
     }
 
@@ -70,7 +76,8 @@ def merge(parts: list[dict]) -> dict:
     out = {"labelled_moved_by_upstream_box": sum(p["labelled_moved_by_upstream_box"] for p in parts),
            "labelled_beyond_35_2_m_in_x_or_y": sum(p["labelled_beyond_35_2_m_in_x_or_y"] for p in parts),
            "all_moved_by_our_box": sum(p["all_moved_by_our_box"] for p in parts),
-           "labelled_per_range_bin": np.sum([p["labelled_per_range_bin"] for p in parts], axis=0).tolist()}
+           "labelled_per_range_bin": np.sum([p["labelled_per_range_bin"] for p in parts], axis=0).tolist(),
+           "labelled_beyond_50_m": sum(p["labelled_beyond_50_m"] for p in parts)}
     extent, sequence, frame = max(p["largest_frame"] for p in parts)
     out["largest_coordinate"] = {"metres": extent, "frame": splits.frame_id(sequence, frame)}
     for name in ("all", "labelled"):
@@ -138,6 +145,8 @@ def main() -> int:
         print(f"  our box moves {r['all_moved_by_our_box']} points")
         print("  labelled points per range bin [0-10, 10-20, 20-30, 30-40, 40+ m]: "
               + ", ".join(f"{b:.1f}%" for b in bins))
+        print(f"  labelled points farther than 50 m: {r['labelled_beyond_50_m']:,} "
+              f"({100 * r['labelled_beyond_50_m'] / labelled['points']:.2f}%)")
     print(f"\nno point of {args.roles} is clamped by our box {spunet.CLIP_BOX}: "
           + ("PASSED" if report["passed"] else f"FAILED ({moved} points would be moved)"))
     return 0 if report["passed"] else 1

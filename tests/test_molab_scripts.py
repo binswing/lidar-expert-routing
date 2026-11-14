@@ -56,3 +56,66 @@ def test_install_verdict():
     assert code == 1 and "torch is unchanged" in message
     code, message = install.verdict(state(), state(version="2.12.0"), 1)
     assert code == 1 and "torch changed" in message
+
+
+# ---------------------------------------------------------------- job.py: background jobs
+
+def job(*args):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "molab" / "job.py"
+    return subprocess.run([sys.executable, str(script), *map(str, args)], capture_output=True, text=True)
+
+
+def test_job_runs_in_the_background_and_is_never_started_twice(tmp_path):
+    import sys
+    import time
+
+    marker = tmp_path / "stop"
+    program = ("import pathlib, sys, time\n"
+               "print('working', flush=True)\n"
+               f"while not pathlib.Path({str(marker)!r}).exists(): time.sleep(0.2)\n"
+               "print('finishing', flush=True)\n"
+               "sys.exit(7)\n")
+    common = ("--name", "demo", "--dir", tmp_path / "jobs")
+
+    assert "never started" in job("status", *common).stdout
+    first = job("start", *common, "--wait", 3, "--", sys.executable, "-c", program)
+    assert first.returncode == 0 and "RUNNING" in first.stdout and "working" in first.stdout, first.stdout + first.stderr
+
+    second = job("start", *common, "--wait", 3, "--", sys.executable, "-c", program)   # what a re-run cell does
+    assert "already running, so nothing was started" in second.stdout
+    log = tmp_path / "jobs" / "demo.log"
+    assert log.read_text().count("=== job demo: started") == 1
+
+    marker.write_text("")                                     # let the command finish by itself
+    for _ in range(100):
+        if "ended" in log.read_text():
+            break
+        time.sleep(0.2)
+    text = log.read_text()
+    assert "finishing" in text and "exit code 7" in text
+    assert "not running" in job("status", *common).stdout
+    assert "nothing to stop" in job("stop", *common).stdout
+
+
+def test_job_stop_ends_a_running_job(tmp_path):
+    import sys
+
+    common = ("--name", "sleeper", "--dir", tmp_path / "jobs")
+    started = job("start", *common, "--wait", 2, "--", sys.executable, "-c", "import time; print('up', flush=True); time.sleep(600)")
+    assert "RUNNING" in started.stdout, started.stdout + started.stderr
+    stopped = job("stop", *common)
+    assert "not running" in stopped.stdout, stopped.stdout + stopped.stderr
+    assert "nothing to stop" in job("stop", *common).stdout
+
+
+def test_job_start_reports_a_command_that_fails_at_once(tmp_path):
+    import sys
+
+    failed = job("start", "--name", "broken", "--dir", tmp_path / "jobs", "--wait", 20, "--",
+                 sys.executable, "-c", "raise SystemExit('no data on disk')")
+    assert failed.returncode == 1 and "ended within" in failed.stdout
+    assert "no data on disk" in failed.stdout and "exit code 1" in failed.stdout

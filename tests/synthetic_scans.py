@@ -1,4 +1,8 @@
-"""Synthetic LiDAR scans in the KITTI file layout, for tests that need files on disk. No real data."""
+"""Synthetic LiDAR scans in the KITTI file layout, for tests that need files on disk. No real data.
+
+Imported as `import synthetic_scans`, never as `tests.synthetic_scans`: on molab another
+installed package is also called `tests` and would be found first.
+"""
 from __future__ import annotations
 
 from pathlib import Path

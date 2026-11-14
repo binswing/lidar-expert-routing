@@ -81,8 +81,8 @@ def world(tmp_path, monkeypatch):
     return state
 
 
-def test_readme_has_the_four_cells():
-    assert [cell.split(":")[0] for cell in readme_cells()] == ["# cell 1", "# cell 2", "# cell 3", "# cell 4"]
+def test_readme_has_the_five_cells():
+    assert [cell.split(":")[0] for cell in readme_cells()] == ["# cell 1", "# cell 2", "# cell 3", "# cell 4", "# cell 5"]
 
 
 def test_first_run_clones_then_runs_every_cell(world, capsys):

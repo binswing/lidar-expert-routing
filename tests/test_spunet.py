@@ -15,9 +15,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import synthetic_scans as synthetic  # tests/synthetic_scans.py; pytest puts this folder on the import path
 from experts import spunet, upstream
 from protocol import class_weights, dumps
-from tests import synthetic
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("spconv")

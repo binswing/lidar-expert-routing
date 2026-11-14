@@ -34,6 +34,40 @@ def frame_path(root: Path, expert: str, sequence: int, frame: int, extra: str | 
     return Path(root) / expert / "sequences" / f"{sequence:02d}" / name
 
 
+def scan_path(data_root: Path, sequence: int, frame: int) -> Path:
+    """The .bin file of a scan in the KITTI layout under <data_root>/dataset."""
+    return Path(data_root) / "dataset" / "sequences" / f"{sequence:02d}" / "velodyne" / f"{frame:06d}.bin"
+
+
+def sample_frames(role: str, per_role: int | None) -> list[str]:
+    """All frames of a role, or `per_role` of them spread evenly over it."""
+    frames = list(splits.frames(role))
+    if per_role is None or per_role >= len(frames):
+        return frames
+    return [frames[i] for i in np.linspace(0, len(frames) - 1, per_role).round().astype(int)]
+
+
+def claim(root: Path, expert: str, source: dict) -> str | None:
+    """Tie the output folder of an expert to one checkpoint.
+
+    `source` describes the checkpoint (it must hold "checkpoint_sha256"). The first call
+    records it in <root>/<expert>/source.json. A later call with another checkpoint
+    returns a message saying so (and the caller stops); otherwise None.
+    """
+    import json
+
+    record = Path(root) / expert / "source.json"
+    if record.exists():
+        found = json.loads(record.read_text(encoding="utf-8"))
+        if found["checkpoint_sha256"] != source["checkpoint_sha256"]:
+            return (f"{record.parent} holds outputs of another checkpoint (epoch {found.get('epoch')}). "
+                    "Delete that folder or pass another --out.")
+        return None
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(source, indent=2), encoding="utf-8")
+    return None
+
+
 def row_sum_error(logp: np.ndarray) -> np.ndarray:
     """|sum(exp(row)) - 1| for every row, computed in float64."""
     return np.abs(np.exp(logp.astype(np.float64)).sum(axis=1) - 1.0)

@@ -38,6 +38,21 @@ def raw_label_points(role: str) -> dict[int, int]:
     return dict(sorted(total.items()))
 
 
+def content(role: str) -> dict[int, float]:
+    """Share of every raw label among ALL points of the role, unlabeled ones included.
+
+    This is the `content` table of CENet's label config, from which upstream computes its
+    class weights 1 / (share of the class + 0.001) (PLAN §5.2 item 2). Raw labels of the
+    learning map that have no point in the role get 0.
+    """
+    import yaml
+
+    points = raw_label_points(role)
+    total = sum(points.values())
+    classes = yaml.safe_load((COUNTS.parents[1] / "configs" / "semantickitti_classes.yaml").read_text(encoding="utf-8"))
+    return {raw: points.get(raw, 0) / total for raw in sorted(classes["learning_map"])}
+
+
 def frequencies(role: str) -> list[float]:
     """f_c for train ids 0..18: the share of each class among the labelled points of the role."""
     points = label_points(role)[1:]

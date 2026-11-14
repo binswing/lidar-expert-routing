@@ -149,7 +149,7 @@ The scan is unrolled into a 64 × 2048 image, one pixel per laser direction (ver
 - Model: ResNet-34-style backbone ("res" pipeline), Hardswish activations, 3 auxiliary heads.
 - Loss: class-weighted cross-entropy (`w = 1/(f_c + 0.001)`) + 1.5 × Lovász-Softmax + boundary loss, on the main output and on each auxiliary head (auxiliary weight 1.0).
 - Optimizer: SGD, momentum 0.9, weight decay 1e-4, batch 6.
-- Three-stage curriculum, each stage with a cosine lr from 0.01 to 1e-4 and 1 warm-up epoch:
+- Three-stage curriculum, each stage with a cosine lr from 0.01 to 1e-4 and 1 warm-up epoch (15 Nov: upstream's stage 1 runs two such cycles of 50 epochs each, `first_cycle: 50`; stages 2 and 3 run one):
   - 64 × 512 for 100 epochs (`senet-512.yml`);
   - 64 × 1024 for 30 epochs (`senet-1024p.yml`);
   - 64 × 2048 for 30 epochs (`senet-2048p.yml`).
@@ -162,6 +162,8 @@ Required changes (patch file):
 4. **Per-point probabilities:** upstream outputs only labels (argmax then KNN vote). Replace with a soft KNN that averages the softmax of the k = 7 nearest pixels, using the upstream KNN search window and range cutoff, so every point gets its own distribution. Points that share a pixel with a closer point would otherwise inherit that point's prediction.
 5. **Extra router feature:** a per-point `lost_pixel` flag, set when a closer point occupies the point's pixel.
 6. **Output:** fp16 log-probabilities (N × 19) in the original scan point order.
+
+**15 Nov:** pinned at commit `9a84103` (upstream main, 28 Mar 2023); items 1-6 are implemented in `experts/cenet.patch`, `experts/cenet.py`, `scripts/train_cenet.py` and `scripts/dump_cenet.py` (details in §16 and `experts/README.md`).
 
 Compute: the CENet paper trained on a single RTX 3060/3090; time per epoch is unknown, so the week-1 timing run measures it.
 
@@ -293,7 +295,7 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
   - `eval/` metrics with tests on dummy outputs.
   - **Status 13 Nov:** done. Sequences 00-10 are packed, uploaded, restored and checked on molab, the on-disk split test passes, and the metrics are written (§16).
 - **Days 3-4:** expert patches (§5); dump-alignment test on 10 frames.
-  - **Status 14 Nov:** the voxel expert ran on molab on the real data: clip-box check, first epoch and the alignment test on 10 frames passed (§16). The CENet patch is next.
+  - **Status 15 Nov:** the voxel expert ran on molab on the real data: clip-box check, first epoch and the alignment test on 10 frames passed (§16). The CENet code is written and tested on a laptop GPU with synthetic scans; its molab check is next.
 - **Fri 13 Nov:** one-epoch timing run for each expert, then propose full schedules. **Ask before the long runs.**
   - **Status 14 Nov:** SpUNet timed (6.1 min per epoch); proposed schedule: the upstream 50 epochs, about 5 h, as a background job (`scripts/molab/job.py`), waiting for the user's OK. CENet not timed yet.
 - **Weekend:** voxel expert full run, checkpointing every epoch. If molab allows a second GPU notebook, start CENet stage 1 in parallel.
@@ -367,10 +369,12 @@ scripts/molab/                        environment probes (record the hardware); 
 experts/pointcept.patch, cenet.patch, README.md (what changed and why)
 experts/upstream.py                   pinned upstream commits; clone and apply the patch (added 13 Nov)
 experts/spunet.py                     every config difference from upstream SpUNet, the session hook, the per-point output path (added 13 Nov)
+experts/cenet.py                      every config difference from upstream CENet, the stage table, the soft KNN and the lost-pixel flag (added 15 Nov)
+scripts/train_cenet.py, dump_cenet.py range expert: three-stage training with resume and a timing mode, outputs (added 15 Nov)
 scripts/train_spunet.py, dump_spunet.py, check_dumps.py, data_extent.py   voxel expert: training with resume, outputs, alignment test, clip-box check (added 13 Nov)
 router/                               features, temperature fitting, router, baselines, losses, training
 eval/metrics.py                       §9
-tests/test_splits.py, test_metrics.py, test_dumps.py (plus test_compact.py, test_configs.py, test_class_counts.py, test_class_weights.py, test_experts.py, test_spunet.py, test_molab_*.py)
+tests/test_splits.py, test_metrics.py, test_dumps.py (plus test_compact.py, test_configs.py, test_class_counts.py, test_class_weights.py, test_data_extent.py, test_experts.py, test_spunet.py, test_cenet.py, test_molab_*.py)
 results/                              git-ignored; every reported number is produced here by a script
 ```
 
@@ -478,5 +482,8 @@ FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exact
 | 14 Nov | **The test suite did not run in that molab session:** pytest stopped while collecting, because molab's Python has an installed package named `tests`, which hid the helper imported as `tests.synthetic`. The helper is now `tests/synthetic_scans.py`, imported by its own name. The other steps of the run do not depend on the suite. It must pass in the next molab run |
 | 14 Nov | **Finding: label reach differs between roles.** The farthest labelled point is at 81.34 m in expert_train and 80.44 m in final_eval, but at 50.00 m in router_train and 50.01 m in router_dev (all points reach about 80 m in every role). Recorded as known limitation 9 in §4; `scripts/data_extent.py` now also counts labelled points beyond 50 m. The splits and the metrics are unchanged |
 | 14 Nov | **Proposed SpUNet schedule: the upstream recipe unchanged**, 50 epochs, continuing run `spunet-v1` from its epoch-1 checkpoint. Projection from epoch 1: 5.2 h in total, well inside one 12 h session and far below the 24 h limit of §5.1. Run as a background job with `scripts/molab/job.py` (never two jobs of one name; the log is in the persistent folder). Waiting for the user's OK |
+| 15 Nov | **Range expert (CENet) written** (§5.2), pinned at upstream commit `9a84103` (MIT). The patch touches four files: `np.float` → `np.float32`; `cv2`, `matplotlib`, `tensorboard` optional; no validation set and no validation pass when the validation list is empty (ours is); stages 2 and 3 start from the last checkpoint of the stage before, not from `SENet_valid_best`; a session can continue its own checkpoint; a call after every epoch. No new package is needed. Kept as upstream: model, losses, optimizer, batch 6, augmentation, mixed precision in training, seed 1024. Upstream's stage 1 turned out to run two cosine cycles of 50 epochs, not one of 100 |
+| 15 Nov | **CENet outputs, decisions (§5.2 items 4-6).** (1) Soft KNN: the same pixels as upstream's KNN vote (7 × 7 window, the point's own range in the centre, the 7 closest in range after Gaussian weighting, cut-off 2.0), with the pixels' distributions averaged instead of their most likely classes counted. Tested: with one-hot pixel outputs it equals upstream's vote for every point of a random scene, and it equals a point-by-point reference. (2) As in upstream, the point's own pixel always counts as a neighbour, even when a closer point occupies it. (3) The network's "unlabeled" output is dropped and the 19 classes renormalised; a point with no usable class mass gets a uniform row. (4) `lost_pixel` = the range stored in the point's pixel is smaller than the point's own range. (5) Outputs use the image width of the stage of the checkpoint (2048 for the finished model), full precision, one forward pass; upstream infers in mixed precision. (6) A continued session uses seed 1024 + epochs done. (7) `scripts/train_cenet.py --time-stages N` times N steps at each of the three widths from untrained weights and keeps nothing; it exists because one epoch of stage 1 says nothing about stages 2 and 3 |
+| 15 Nov | CENet on the laptop GPU with synthetic scans (code checks, not results): two epochs of stage 1 with a stop in between, then stages 2 and 3; the learning rate after the restart was the end of the warm-up (1e-2), not its start; no `SENet_valid_best` file was written; outputs of 3 frames passed the form checks; the model built for the outputs gave the same result as the trainer's model. Upstream's data loader cannot start worker processes on Windows, so local runs use none; molab is not affected |
 | OPEN, 22 Nov | Neighbourhood context for router, stacking and AMVNet-style (§7) |
 | OPEN, now | Instructor's policy on AI coding assistance |

@@ -24,6 +24,12 @@ UPSTREAM = {
         "folder": "Pointcept",
         "patch": HERE / "pointcept.patch",
     },
+    "cenet": {
+        "url": "https://github.com/huixiancheng/CENet.git",
+        "commit": "9a84103d186a1f93637cae3d96426760deb04140",  # upstream main, 28 Mar 2023
+        "folder": "CENet",
+        "patch": HERE / "cenet.patch",
+    },
 }
 MARKER = ".lidar_routing_patch"  # holds the sha256 of the patch that is applied in a checkout
 
@@ -67,7 +73,9 @@ def prepare(name: str) -> tuple[Path, str]:
         return where, f"{name}: commit {spec['commit'][:7]} with {spec['patch'].name} was already in place"
     if not (where / ".git").exists():
         where.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "--quiet", spec["url"], str(where)], check=True)
+        # no line-ending conversion: the patch must apply to the files exactly as upstream stores them
+        subprocess.run(["git", "-c", "core.autocrlf=false", "clone", "--quiet", spec["url"], str(where)], check=True)
+        _git("config", "core.autocrlf", "false", cwd=where)
     # back to the untouched pinned commit, then the patch; the checkout holds no work of its own
     _git("checkout", "--quiet", "--force", spec["commit"], cwd=where)
     _git("clean", "-fdq", cwd=where)

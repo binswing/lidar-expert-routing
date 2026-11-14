@@ -103,6 +103,25 @@ What cells 4 and 5 do now:
 - Running cell 4 while the job is running starts nothing new.
 - To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name spunet --dir {PERSIST}/jobs", cwd=REPO)`.
 
+### The next step: the CENet check
+
+Use this as cell 4 once cell 5 shows that the SpUNet job has ended (or before starting it). Do not run it while the SpUNet job is running: both would share the GPU and the timing would be wrong. Download the notebook afterwards as `06_cenet_check.ipynb`.
+
+```text
+# cell 4: the current task. Now: the range-image expert, CENet: checks, timing, its first epoch (PLAN §5.2).
+# Download the notebook afterwards as: 06_cenet_check.ipynb
+INSTALLED  # makes marimo run cell 3 first
+sh(f"{PY} -m experts.upstream", cwd=REPO)
+sh(f"{PY} -m pytest -q", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles expert_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/train_cenet.py --time-stages 300", cwd=REPO)
+sh(f"{PY} scripts/train_cenet.py --until-epoch 1", cwd=REPO)
+sh(f"{PY} scripts/dump_cenet.py --run cenet-v1 --roles router_dev --frames-per-role 10", cwd=REPO)
+sh(f"{PY} scripts/check_dumps.py --experts cenet --roles router_dev", cwd=REPO)
+```
+
+It times 300 training steps at each of CENet's three image widths (nothing is kept), trains the real first epoch (2,539 steps of 6 scans at 64 × 512) and uploads its checkpoint, then writes and checks the outputs of 10 `router_dev` scans. None of these times is measured yet.
+
 Earlier contents of cell 4, for the record (all safe to repeat):
 
 - the pilot: `scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals`, then `scripts/restore_data.py --sequences 4 --compare-with /tmp/originals`;
@@ -145,6 +164,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `data.ipynb` | sequences 00-10 packed and restored, 13 Nov |
 | `SpUNet_check.ipynb` | SpUNet checks and first epoch, 14 Nov |
 | `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50 (next) |
+| `06_cenet_check.ipynb` | CENet checks, timing and first epoch (after that) |
 
 `scripts/molab/result/` is git-ignored.
 

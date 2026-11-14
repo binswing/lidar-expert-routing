@@ -6,7 +6,7 @@ A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser 
 
 The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). This README is a summary; where they differ, the plan wins.
 
-## Status (14 Nov 2026)
+## Status (15 Nov 2026)
 
 | Part | State |
 | --- | --- |
@@ -17,7 +17,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | done, 13 Nov: sequences 00-10 are in the private data repo (54 shards, 23,201 scans, 2,848,639,094 points, 22.79 GB); restored on molab and checked against the split lists and the day-1 counts (PLAN §16) |
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; on molab, 14 Nov: clip-box check passed, epoch 1 of 50 trained in 6.1 min, alignment test passed on 10 frames (PLAN §16) |
-| Range expert (CENet) patch | not started |
+| Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | written; tested on a laptop GPU with synthetic scans (three stages with a stop and resume, outputs, check). Not yet run on molab or on real data |
 | Trained experts | SpUNet: epoch 1 of 50 done; the full run (about 5 h) is proposed and waits for approval. CENet: not started |
 | Router, baselines, results | not started |
 
@@ -133,7 +133,7 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 | --- | --- | --- | --- |
 | [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
 | [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config, transforms and training loop | `experts/pointcept.patch` (imports, split names); every other difference is in `experts/spunet.py` |
-| [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses and training loop | `experts/cenet.patch` (not written yet) |
+| [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses, data loading and training loop; the neighbour search of its KNN post-processing is re-implemented for the soft KNN | `experts/cenet.patch` (validation off, resume, old names); every other difference is in `experts/cenet.py` |
 | [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
 
 Everything else (protocol, data pipeline, metrics, router, baselines) is our own code.
@@ -169,8 +169,9 @@ The remaining steps are added as they are built: pack the data, train the two ex
     protocol/class_weights.py           class frequencies and loss weights per role (from data/class_counts.json)
     protocol/dumps.py                   the format of the experts' per-point outputs, and its checks
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
-                                        data_extent.py, train_spunet.py, dump_spunet.py, check_dumps.py
-    experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py)
+                                        data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
+                                        check_dumps.py
+    experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             router, baselines, losses, training
     eval/                               metrics
     tests/                              split, config, metric and dump tests

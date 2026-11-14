@@ -17,7 +17,6 @@ Writes results/dumps/spunet_<run>.json.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 import time
@@ -28,24 +27,13 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experts import spunet, upstream  # noqa: E402
-from protocol import dumps, splits  # noqa: E402
+from protocol import compact, dumps, splits  # noqa: E402
+from protocol.dumps import sample_frames, scan_path  # noqa: E402
 from scripts import hf_store  # noqa: E402
 from scripts._common import load_dotenv, results_dir, run_masked, write_json  # noqa: E402
 from scripts.train_spunet import CHECKPOINT, STATE  # noqa: E402
 
 EXPERT = "spunet"
-
-
-def scan_path(data_root: Path, sequence: int, frame: int) -> Path:
-    return Path(data_root) / "dataset" / "sequences" / f"{sequence:02d}" / "velodyne" / f"{frame:06d}.bin"
-
-
-def sample_frames(role: str, per_role: int | None) -> list[str]:
-    """All frames of a role, or `per_role` of them spread evenly over it."""
-    frames = list(splits.frames(role))
-    if per_role is None or per_role >= len(frames):
-        return frames
-    return [frames[i] for i in np.linspace(0, len(frames) - 1, per_role).round().astype(int)]
 
 
 class Scans:
@@ -82,14 +70,6 @@ def load_model(folder: Path, checkpoint: Path | None):
         weights = {key.removeprefix("module."): value for key, value in saved["state_dict"].items()}
         model.load_state_dict(weights, strict=True)
     return model
-
-
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(2**22), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def main() -> int:
@@ -134,19 +114,13 @@ def main() -> int:
 
     # one output folder holds the outputs of one checkpoint only
     fingerprint = {"untrained": bool(args.untrained),
-                   "checkpoint_sha256": None if args.untrained else sha256_of(checkpoint),
+                   "checkpoint_sha256": None if args.untrained else compact.sha256_of(checkpoint),
                    "epoch": state["epoch"] if state else None,
                    "recipe_sha256": state["recipe_sha256"] if state else None}
-    source_file = args.out / EXPERT / "source.json"
-    if source_file.exists():
-        found = json.loads(source_file.read_text(encoding="utf-8"))
-        if found["checkpoint_sha256"] != fingerprint["checkpoint_sha256"]:
-            print(f"STOP: {args.out / EXPERT} holds outputs of another checkpoint (epoch {found['epoch']}). "
-                  "Delete that folder or pass another --out.")
-            return 1
-    else:
-        source_file.parent.mkdir(parents=True, exist_ok=True)
-        write_json(source_file, fingerprint)
+    refusal = dumps.claim(args.out, EXPERT, fingerprint)
+    if refusal:
+        print("STOP: " + refusal)
+        return 1
 
     import torch
 

@@ -57,3 +57,33 @@ def test_squash_keeps_going_when_the_hub_refuses(monkeypatch, capsys):
     monkeypatch.setattr(hf_store, "api", lambda: Client(fail=True))
     assert hf_store.squash("checkpoints") is False            # training must not stop because of this
     assert "could not squash" in capsys.readouterr().out
+
+
+def test_the_cenet_patch_removes_validation_based_choices_and_old_names():
+    patch = upstream.UPSTREAM["cenet"]["patch"].read_text(encoding="utf-8")
+    removed = [line[1:] for line in patch.splitlines() if line.startswith("-") and not line.startswith("---")]
+    added = [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    assert sorted(set(re.findall(r"^diff --git a/(\S+)", patch, flags=re.M))) == [
+        "common/laserscan.py", "dataset/kitti/parser.py", "modules/losses/boundary_loss.py", "modules/trainer.py"]
+
+    # a later stage no longer starts from the checkpoint that upstream chose on sequence 08
+    assert any('"/SENet_valid_best"' in line for line in removed)
+    assert not any("SENet_valid_best" in line and "torch.load" in line for line in added)
+    assert sum("weights_only=False" in line for line in added) == 2
+    # validation is tied to configured validation sequences, of which the experts have none
+    assert any("if self.valid_sequences:" in line for line in added)
+    assert any("validation = self.parser.get_valid_set() is not None" in line for line in added)
+    # NumPy >= 1.24 has no np.float
+    assert sum("dtype=np.float)" in line for line in removed) == 2
+    assert sum("dtype=np.float32)" in line for line in added) == 2
+
+
+def test_the_cenet_recipe_fingerprint():
+    from experts import cenet
+
+    base = cenet.recipe()
+    assert base["stage_epochs"] == [100, 30, 30] and base["batch_size"] == 6 and base["seed"] == 1024
+    assert base["role"] == "expert_train" and base["upstream_commit"] == upstream.UPSTREAM["cenet"]["commit"]
+    shas = {cenet.recipe_sha(spec) for spec in (base, cenet.recipe((100, 30, 29)), cenet.recipe(batch_size=4),
+                                                {**base, "patch_sha256": "0" * 64})}
+    assert len(shas) == 4

@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from eval import metrics  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
 from scripts._common import results_dir, run_masked, write_json  # noqa: E402
-from scripts.dump_spunet import sample_frames, scan_path  # noqa: E402
+from protocol.dumps import sample_frames, scan_path  # noqa: E402
 
 
 def frame_labels(data_root: Path, sequence: int, frame: int) -> np.ndarray:

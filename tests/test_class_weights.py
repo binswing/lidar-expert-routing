@@ -66,3 +66,14 @@ def test_a_class_without_points_gets_weight_zero():
     names = CLASSES["class_names"]
     assert weights[names.index("bicyclist")] == 0.0 and weights[names.index("motorcyclist")] == 0.0
     assert all(w > 0 for i, w in enumerate(weights) if names[i] not in ("bicyclist", "motorcyclist"))
+
+
+def test_content_is_the_share_of_every_raw_label_among_all_points():
+    content = class_weights.content("expert_train")
+    raw = class_weights.raw_label_points("expert_train")
+    total = sum(class_weights.label_points("expert_train"))          # unlabeled points included
+    assert set(content) == set(CLASSES["learning_map"])               # every raw label of the map, absent ones as 0
+    assert sum(content.values()) == pytest.approx(1.0, abs=1e-12)
+    assert content[40] == pytest.approx(raw[40] / total) and content[16] == 0.0   # road; on-rails has no point
+    unlabeled = sum(v for k, v in content.items() if CLASSES["learning_map"][k] == 0)
+    assert unlabeled == pytest.approx(class_weights.label_points("expert_train")[0] / total)

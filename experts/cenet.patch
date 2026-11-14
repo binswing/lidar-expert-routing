@@ -1,0 +1,251 @@
+diff --git a/common/laserscan.py b/common/laserscan.py
+index f5e9396..2ec0dec 100644
+--- a/common/laserscan.py
++++ b/common/laserscan.py
+@@ -6,7 +6,11 @@ import numpy as np
+ import math
+ import random
+ from scipy.spatial.transform import Rotation as R
+-import cv2
++
++try:  # LiDAR-routing patch: cv2 is only used by fill_spherical and calculate_normal, which training never calls
++    import cv2
++except ImportError:
++    cv2 = None
+ 
+ class LaserScan:
+     """Class that contains LaserScan with x,y,z,r"""
+@@ -381,13 +385,13 @@ class SemLaserScan(LaserScan):
+         self.proj_sem_label = np.zeros((self.proj_H, self.proj_W),
+                                        dtype=np.int32)  # [H,W]  label
+         self.proj_sem_color = np.zeros((self.proj_H, self.proj_W, 3),
+-                                       dtype=np.float)  # [H,W,3] color
++                                       dtype=np.float32)  # [H,W,3] color  (LiDAR-routing patch: np.float is gone in NumPy >= 1.24)
+ 
+         # projection color with instance labels
+         self.proj_inst_label = np.zeros((self.proj_H, self.proj_W),
+                                         dtype=np.int32)  # [H,W]  label
+         self.proj_inst_color = np.zeros((self.proj_H, self.proj_W, 3),
+-                                        dtype=np.float)  # [H,W,3] color
++                                        dtype=np.float32)  # [H,W,3] color  (LiDAR-routing patch: np.float is gone in NumPy >= 1.24)
+ 
+     def open_label(self, filename):
+         """ Open raw scan and fill in attributes
+diff --git a/dataset/kitti/parser.py b/dataset/kitti/parser.py
+index fce6f99..541316f 100644
+--- a/dataset/kitti/parser.py
++++ b/dataset/kitti/parser.py
+@@ -365,23 +365,27 @@ class Parser():
+     assert len(self.trainloader) > 0
+     self.trainiter = iter(self.trainloader)
+ 
+-    self.valid_dataset = SemanticKitti(root=self.root,
+-                                       sequences=self.valid_sequences,
+-                                       labels=self.labels,
+-                                       color_map=self.color_map,
+-                                       learning_map=self.learning_map,
+-                                       learning_map_inv=self.learning_map_inv,
+-                                       sensor=self.sensor,
+-                                       max_points=max_points,
+-                                       gt=self.gt)
+-
+-    self.validloader = torch.utils.data.DataLoader(self.valid_dataset,
+-                                                   batch_size=self.batch_size,
+-                                                   shuffle=False,
+-                                                   num_workers=self.workers,
+-                                                   drop_last=True)
+-    assert len(self.validloader) > 0
+-    self.validiter = iter(self.validloader)
++    # LiDAR-routing patch: without validation sequences no validation set is built.
++    # The experts run no validation pass during training.
++    self.valid_dataset, self.validloader, self.validiter = None, None, None
++    if self.valid_sequences:
++      self.valid_dataset = SemanticKitti(root=self.root,
++                                         sequences=self.valid_sequences,
++                                         labels=self.labels,
++                                         color_map=self.color_map,
++                                         learning_map=self.learning_map,
++                                         learning_map_inv=self.learning_map_inv,
++                                         sensor=self.sensor,
++                                         max_points=max_points,
++                                         gt=self.gt)
++
++      self.validloader = torch.utils.data.DataLoader(self.valid_dataset,
++                                                     batch_size=self.batch_size,
++                                                     shuffle=False,
++                                                     num_workers=self.workers,
++                                                     drop_last=True)
++      assert len(self.validloader) > 0
++      self.validiter = iter(self.validloader)
+ 
+     if self.test_sequences:
+       self.test_dataset = SemanticKitti(root=self.root,
+@@ -427,7 +431,7 @@ class Parser():
+     return len(self.trainloader)
+ 
+   def get_valid_size(self):
+-    return len(self.validloader)
++    return len(self.validloader) if self.validloader is not None else 0  # LiDAR-routing patch
+ 
+   def get_test_size(self):
+     return len(self.testloader)
+diff --git a/modules/losses/boundary_loss.py b/modules/losses/boundary_loss.py
+index 26d9b58..89e4ce5 100644
+--- a/modules/losses/boundary_loss.py
++++ b/modules/losses/boundary_loss.py
+@@ -1,8 +1,8 @@
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+-import cv2
+ import numpy as np
++# LiDAR-routing patch: the unused `import cv2` is removed (it was only needed by commented-out code)
+ def one_hot(label, n_classes, requires_grad=True):
+     """Return One Hot Label"""
+     divce = label.device
+diff --git a/modules/trainer.py b/modules/trainer.py
+index 7f30500..d057829 100644
+--- a/modules/trainer.py
++++ b/modules/trainer.py
+@@ -3,21 +3,31 @@
+ import datetime
+ import os
+ import time
+-import cv2
+ import torch.backends.cudnn as cudnn
+ import torch.nn as nn
+ import torch.optim as optim
+-from matplotlib import pyplot as plt
+ from common.avgmeter import *
+-from torch.utils.tensorboard import SummaryWriter
++
++# LiDAR-routing patch: cv2 and matplotlib only draw the debug images (show_scans, save_scans),
++# which are switched off; tensorboardX stands in when the tensorboard package is missing.
++try:
++    import cv2
++except ImportError:
++    cv2 = None
++try:
++    from matplotlib import pyplot as plt
++except ImportError:
++    plt = None
++try:
++    from torch.utils.tensorboard import SummaryWriter
++except ImportError:
++    from tensorboardX import SummaryWriter
+ from common.sync_batchnorm.batchnorm import convert_model
+ from modules.scheduler.warmupLR import *
+ from modules.ioueval import *
+ from modules.losses.Lovasz_Softmax import Lovasz_softmax
+ from modules.scheduler.cosine import CosineAnnealingWarmUpRestarts
+ 
+-from tqdm import tqdm
+-
+ 
+ 
+ def save_to_log(logdir, logfile, message):
+@@ -34,7 +44,11 @@ def save_checkpoint(to_save, logdir, suffix=""):
+ 
+ 
+ class Trainer():
+-    def __init__(self, ARCH, DATA, datadir, logdir, path=None):
++    def __init__(self, ARCH, DATA, datadir, logdir, path=None, resume=False):
++        # LiDAR-routing patch: `resume` continues the checkpoint in `logdir`; `after_epoch` is
++        # called when an epoch's checkpoint is on disk; training stops before epoch `stop_epoch`.
++        self.after_epoch = None
++        self.stop_epoch = None
+         # parameters
+         self.ARCH = ARCH
+         self.DATA = DATA
+@@ -190,16 +204,23 @@ class Trainer():
+                                       momentum=self.ARCH["train"]["momentum"],
+                                       decay=final_decay)
+ 
+-        if self.path is not None:
+-            torch.nn.Module.dump_patches = True
+-            w_dict = torch.load(path + "/SENet_valid_best",
+-                                map_location=lambda storage, loc: storage)
++        # LiDAR-routing patch: a stage starts from the LAST checkpoint of the previous stage
++        # (upstream loaded SENet_valid_best, the model chosen on sequence 08), and a session
++        # can continue its own last checkpoint with optimizer, schedule and epoch.
++        if resume:
++            w_dict = torch.load(self.log + "/SENet", map_location=lambda storage, loc: storage,
++                                weights_only=False)
++            self.model.load_state_dict(w_dict['state_dict'], strict=True)
++            self.optimizer.load_state_dict(w_dict['optimizer'])
++            self.scheduler.load_state_dict(w_dict['scheduler'])
++            self.epoch = w_dict['epoch'] + 1
++            self.info = w_dict['info']
++            print("resuming after epoch:", w_dict['epoch'])
++        elif self.path is not None:
++            w_dict = torch.load(path + "/SENet", map_location=lambda storage, loc: storage,
++                                weights_only=False)
+             self.model.load_state_dict(w_dict['state_dict'], strict=True)
+-#             self.optimizer.load_state_dict(w_dict['optimizer'])
+-#             self.epoch = w_dict['epoch'] + 1
+-#             self.scheduler.load_state_dict(w_dict['scheduler'])
+             print("dict epoch:", w_dict['epoch'])
+-#             self.info = w_dict['info']
+             print("info", w_dict['info'])
+ 
+ 
+@@ -270,7 +291,10 @@ class Trainer():
+         self.evaluator = iouEval(self.parser.get_n_classes(),
+                                  self.device, self.ignore_class)
+         save_to_log(self.log, 'log.txt', time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()))
+-        if self.path is not None:
++        # LiDAR-routing patch: validation only runs if validation sequences are configured (ours: none)
++        validation = self.parser.get_valid_set() is not None
++        rand_img = []
++        if self.path is not None and validation:
+             acc, iou, loss, rand_img = self.validate(val_loader=self.parser.get_valid_set(),
+                                              model=self.model,
+                                              criterion=self.criterion,
+@@ -280,7 +304,10 @@ class Trainer():
+                                              save_scans=self.ARCH["train"]["save_scans"])
+ 
+         # train for n epochs
+-        for epoch in range(self.epoch, self.ARCH["train"]["max_epochs"]):
++        last_epoch = self.ARCH["train"]["max_epochs"]
++        if self.stop_epoch is not None:  # LiDAR-routing patch: a session may end before the stage does
++            last_epoch = min(last_epoch, self.stop_epoch)
++        for epoch in range(self.epoch, last_epoch):
+             # train for 1 epoch
+ 
+             acc, iou, loss = self.train_epoch(train_loader=self.parser.get_train_set(),
+@@ -320,7 +347,7 @@ class Trainer():
+                          }
+                 save_checkpoint(state, self.log, suffix="_train_best")
+ 
+-            if epoch % self.ARCH["train"]["report_epoch"] == 0:
++            if validation and epoch % self.ARCH["train"]["report_epoch"] == 0:
+                 # evaluate on validation set
+                 print("*" * 80)
+                 acc, iou, loss, rand_img = self.validate(val_loader=self.parser.get_valid_set(),
+@@ -337,7 +364,7 @@ class Trainer():
+                 self.info["valid_iou"] = iou
+ 
+             # remember best iou and save checkpoint
+-            if self.info['valid_iou'] > self.info['best_val_iou']:
++            if validation and self.info['valid_iou'] > self.info['best_val_iou']:
+                 save_to_log(self.log, 'log.txt', "Best mean iou in validation so far, save model!")
+                 print("Best mean iou in validation so far, save model!")
+                 print("*" * 80)
+@@ -363,6 +390,8 @@ class Trainer():
+                                 img_summary=self.ARCH["train"]["save_scans"],
+                                 imgs=rand_img)
+             save_to_log(self.log, 'log.txt', time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()))
++            if self.after_epoch is not None:  # LiDAR-routing patch
++                self.after_epoch(epoch)
+         print('Finished Training')
+         save_to_log(self.log, 'log.txt', time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()))
+         return
+@@ -385,7 +414,7 @@ class Trainer():
+         model.train()
+ 
+         end = time.time()
+-        for i, (in_vol, proj_mask, proj_labels, _, path_seq, path_name, _, _, _, _, _, _, _, _, _) in tqdm(enumerate(train_loader), total=len(train_loader)):
++        for i, (in_vol, proj_mask, proj_labels, _, path_seq, path_name, _, _, _, _, _, _, _, _, _) in enumerate(train_loader):  # LiDAR-routing patch: no progress bar in the job log
+             # measure data loading time
+             self.data_time_t.update(time.time() - end)
+             if not self.multi_gpu and self.gpu:

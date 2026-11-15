@@ -21,6 +21,7 @@ from protocol import splits
 NUM_CLASSES = 19
 SUM_TOLERANCE = 1e-3  # every stored row: |sum(exp(row)) - 1| <= this
 EXPERTS = ("spunet", "cenet")
+EXTRAS = {"spunet": (), "cenet": ("lost_pixel",)}  # extra per-point arrays stored beside an expert's output
 
 
 class DumpError(ValueError):
@@ -123,7 +124,26 @@ def write_frame(root: Path, expert: str, sequence: int, frame: int, logp: np.nda
                 extras: dict[str, np.ndarray] | None = None) -> Path:
     """Store one frame's output. Refuses expert_train frames. The file appears only when complete."""
     splits.check_not_expert([splits.frame_id(sequence, frame)])
-    stored = to_fp16(logp)
+    return _store(root, expert, sequence, frame, to_fp16(logp), extras)
+
+
+def write_stored(root: Path, expert: str, sequence: int, frame: int, logp: np.ndarray,
+                 extras: dict[str, np.ndarray] | None = None) -> Path:
+    """Write a frame that already has the stored form (float16), bit for bit.
+
+    For outputs that come back from the outputs repo: they were rounded to float16
+    when they were first written, and rounding them again must not change them.
+    """
+    splits.check_not_expert([splits.frame_id(sequence, frame)])
+    logp = np.asarray(logp)
+    problems = check_frame(logp, len(logp))["problems"]
+    if problems:
+        raise DumpError(f"{splits.frame_id(sequence, frame)}: " + "; ".join(problems))
+    return _store(root, expert, sequence, frame, logp, extras)
+
+
+def _store(root: Path, expert: str, sequence: int, frame: int, stored: np.ndarray,
+           extras: dict[str, np.ndarray] | None) -> Path:
     path = frame_path(root, expert, sequence, frame)
     path.parent.mkdir(parents=True, exist_ok=True)
     for name, values in (extras or {}).items():

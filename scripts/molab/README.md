@@ -95,13 +95,17 @@ sh(f"grep -h -e '=== job' {PERSIST}/jobs/cenet.log", cwd=REPO)
 ```
 
 ```python
-# cell 6: a short task beside the background job. Now: SpUNet on the dev split: outputs for all 1,101 scans, then its scores.
-# Download the notebook afterwards as: 08_spunet_dev_scores.ipynb
+# cell 6: a short task beside the background job. Now: store the voxel expert's outputs in the private outputs repo (PLAN §5.3).
+# About 25 minutes; uploads 18.4 GB. Run it only once that is agreed in the chat.
+# Download the notebook afterwards as: 09_spunet_outputs_stored.ipynb
 INSTALLED
-sh(f"{PY} scripts/restore_data.py --roles router_dev", cwd=REPO)
-sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_dev", cwd=REPO)
-sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_dev", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/pack_dumps.py --expert spunet", cwd=REPO)
+sh(f"{PY} scripts/restore_dumps.py --experts spunet --compare-with /tmp/dumps --no-write --workers 4", cwd=REPO)
 sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_dev", cwd=REPO)
+sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_train", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
@@ -112,7 +116,14 @@ What cells 4, 5 and 6 do now:
 - The run needs about 23 hours (8 h for stage 1, 4.6 h for stage 2, 10 h for stage 3; projected from 300 steps per stage on 15 Nov), and a molab session lasts at most 12. **Whenever cell 5 says `not running` before epoch 160 is done, run cell 4 again**: the job carries on from the last uploaded checkpoint. At most one epoch is lost (5 to 20 minutes).
 - Running cell 4 while the job is running starts nothing new.
 - To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name cenet --dir {PERSIST}/jobs", cwd=REPO)`.
-- Cell 6 is independent of the job and may run while it trains (both use the GPU; the job gets a little slower for those minutes). It writes the finished SpUNet model's outputs for every `router_dev` scan (5 GB in `/tmp/dumps`, a few minutes), repeats the alignment test, and scores the outputs with `scripts/eval_expert.py`: mIoU, IoU per class, mIoU per range bin, calibration. It needs no approval: no training, nothing uploaded. Pull first (cell 2); pulling does not disturb a running job.
+- Cell 6 is independent of the job and may run while it trains (both use the GPU; the job gets a little slower for those minutes). Pull first (cell 2); pulling does not disturb a running job. What it does now, step by step:
+  1. puts the scans of `router_train` and `router_dev` on the disk (10 GB);
+  2. writes the finished SpUNet model's outputs for all 3,893 scans of the two roles to `/tmp/dumps` (18.4 GB; frames that are already there are skipped), and repeats the alignment test on 10 frames per role;
+  3. `scripts/pack_dumps.py` packs them into 41 shards of up to 100 frames and uploads them to the private outputs repo, one commit per shard, then the manifest. If it is interrupted, running the cell again finishes the upload;
+  4. `scripts/restore_dumps.py --compare-with /tmp/dumps --no-write` downloads every shard again and compares it bit for bit with the files on the disk, without writing a second copy;
+  5. scores the outputs on `router_dev` and on `router_train`, now with recall, precision and the main confusion of every class.
+- Disk: with the training data of the CENet job this needs about 67 GB in `/tmp`; 70 GiB (75 GB) were tested on 13 Nov.
+- A later session gets the stored outputs back with `scripts/restore_dumps.py --experts spunet` (and `cenet` once it is stored).
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -121,6 +132,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - the SpUNet check of 14 Nov: `scripts/data_extent.py`, `scripts/train_spunet.py --until-epoch 1`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts spunet --roles router_dev`;
 - the full SpUNet run of 14-15 Nov, as a background job: `scripts/molab/job.py start --name spunet --dir {PERSIST}/jobs -- {PY} scripts/train_spunet.py` (49 epochs in 4.2 h), and `scripts/data_extent.py`.
 - the CENet check of 15 Nov: the test suite, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10` and `scripts/check_dumps.py --experts spunet --roles router_dev` on the finished SpUNet, `scripts/train_cenet.py --time-stages 300`, `scripts/train_cenet.py --until-epoch 1`, `scripts/dump_cenet.py --run cenet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts cenet --roles router_dev`.
+- cell 6 of 15 Nov, SpUNet on the dev split: `scripts/restore_data.py --roles router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev`, `scripts/check_dumps.py --experts spunet --roles router_dev`, `scripts/eval_expert.py --expert spunet --role router_dev` (61.2% mIoU).
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -163,6 +175,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `06_cenet_check.ipynb` | CENet checks, timing and first epoch; alignment test of the finished SpUNet, 15 Nov |
 | `07_cenet_full_run.ipynb` | CENet epochs 2 to 160 (next, cells 4 and 5) |
 | `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev`, 15 Nov; also the CENet history up to epoch 11 |
+| `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored (next, cell 6) |
 
 `scripts/molab/result/` is git-ignored.
 

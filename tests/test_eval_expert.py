@@ -60,6 +60,14 @@ def test_a_perfect_expert_scores_one_on_the_classes_that_occur(world, monkeypatc
     assert "A SAMPLE of the split" in out and "mIoU over the 19 classes:               100.0%" in out and "car   n/a" in out
     frames = np.load(tmp / "results" / "eval" / "spunet_router_dev_sample_frame_confusions.npy")
     assert frames.shape == (3, 19, 19) and frames.sum() == report["points"]
+    confusion = np.array(report["confusion_rows_true_columns_predicted"])
+    assert confusion.shape == (19, 19) and np.array_equal(confusion, frames.sum(axis=0))
+    road = report["class_diagnostics"]["road"]
+    assert road["points"] == int((target == ROAD).sum()) and road["recall"] == 1.0 and road["precision"] == 1.0
+    assert road["mostly_taken_for"] is None and "never taken for another class" in out
+    assert report["class_diagnostics"]["car"] == {"points": 0, "recall": None, "precision": None,
+                                                  "mostly_taken_for": None, "taken_for_share": None}
+    assert "no labelled point" in out
 
 
 def test_an_expert_that_always_says_road_gets_the_hand_computed_scores(world, monkeypatch, capsys):
@@ -72,6 +80,13 @@ def test_an_expert_that_always_says_road_gets_the_hand_computed_scores(world, mo
     assert report["iou"]["building"] == 0.0 and report["iou"]["vegetation"] == 0.0 and report["iou"]["car"] is None
     assert report["miou"] == pytest.approx(road_share / 3)                # the mean over the three classes present
     assert report["accuracy"] == pytest.approx(road_share)
+    notes = report["class_diagnostics"]
+    assert notes["road"]["recall"] == 1.0 and notes["road"]["precision"] == pytest.approx(road_share)
+    assert notes["building"] == {"points": int((scored == BUILDING).sum()), "recall": 0.0, "precision": None,
+                                 "mostly_taken_for": "road", "taken_for_share": 1.0}
+    assert "taken for road 100.0%" in capsys.readouterr().out
+    confusion = np.array(report["confusion_rows_true_columns_predicted"])
+    assert confusion[BUILDING, ROAD] == (scored == BUILDING).sum() and confusion[:, BUILDING].sum() == 0
     confidence = float(np.exp(3.0) / (np.exp(3.0) + 18))                  # the same for every point
     assert report["ece"] == pytest.approx(abs(road_share - confidence), abs=2e-3)
     assert report["nll"] == pytest.approx(-(road_share * np.log(confidence)

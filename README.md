@@ -19,9 +19,10 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
 | Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
 | Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed; **61.2% mIoU on `router_dev`** (15 Nov, PLAN §16). CENet: the full run (about 23 h, upstream schedule) is under way since 15 Nov; 11 of 160 epochs at the last look |
+| Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | code written and tested on the laptop with made-up outputs; not yet run on molab |
 | Router, baselines, results | not started |
 
-No experiment has been run yet, so this repo contains no results.
+First result (15 Nov): the voxel expert alone scores 61.2% mIoU on `router_dev` (all numbers in PLAN §16). No fused result exists yet.
 
 ## Data protocol
 
@@ -168,9 +169,10 @@ The remaining steps are added as they are built: pack the data, train the two ex
     protocol/compact.py                 the compact data format (8 bytes per point)
     protocol/class_weights.py           class frequencies and loss weights per role (from data/class_counts.json)
     protocol/dumps.py                   the format of the experts' per-point outputs, and its checks
+    protocol/dump_store.py              the shards those outputs are stored in on Hugging Face
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
-                                        check_dumps.py, eval_expert.py, run_history.py
+                                        check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             router, baselines, losses, training
     eval/                               metrics

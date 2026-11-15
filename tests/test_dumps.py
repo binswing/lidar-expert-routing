@@ -116,3 +116,32 @@ def test_check_frame_finds_misaligned_and_malformed_outputs():
     # rows in another point order pass the form checks; only the accuracy shows it
     shuffled = dumps.check_frame(good[rng.permutation(3000)], 3000, labels)
     assert shuffled["problems"] == [] and shuffled["correct"] / shuffled["scored_points"] < 0.2
+
+
+def test_a_stored_output_is_written_back_bit_for_bit(tmp_path):
+    """Outputs that come back from the outputs repo are float16 already; rounding them again must not happen."""
+    rng = np.random.default_rng(3)
+    stored = dumps.to_fp16(random_logp(rng, 2000, sharpness=1.0))
+    assert dumps.row_sum_error(stored).max() > dumps.SUM_TOLERANCE / 10     # float16 moved the row sums a little,
+    with pytest.raises(dumps.DumpError, match="not log-probabilities"):     # so the first-time writer refuses them
+        dumps.write_frame(tmp_path, "cenet", 6, 5, stored)
+    flags = rng.random(2000) < 0.5
+    path = dumps.write_stored(tmp_path, "cenet", 6, 5, stored, extras={"lost_pixel": flags})
+    back = np.load(path)
+    assert back.dtype == np.float16 and np.array_equal(back, stored)
+    assert np.array_equal(dumps.read_frame(tmp_path, "cenet", 6, 5, extra="lost_pixel"), flags)
+
+
+def test_write_stored_takes_only_the_stored_form(tmp_path):
+    stored = dumps.to_fp16(random_logp(np.random.default_rng(4), 50))
+    bad = stored.copy()
+    bad[7, 2] = np.nan
+    for wrong, message in ((stored.astype(np.float32), "float16"), (bad, "NaN"), (stored[:, :18], "shape"),
+                           (np.zeros((50, 19), dtype=np.float16), "sums differ")):
+        with pytest.raises(dumps.DumpError, match=message):
+            dumps.write_stored(tmp_path, "spunet", 6, 0, wrong)
+    with pytest.raises(dumps.DumpError, match="extra"):
+        dumps.write_stored(tmp_path, "cenet", 6, 0, stored, extras={"lost_pixel": np.zeros(49, dtype=bool)})
+    with pytest.raises(splits.ProtocolError):
+        dumps.write_stored(tmp_path, "spunet", 7, 0, stored)
+    assert not list(tmp_path.rglob("*.npy"))

@@ -10,6 +10,10 @@ trains on, IoU per class, mIoU per range bin and for points at 30 m or more, and
 ECE, NLL and Brier score. The expert's distribution for a point is softmax(logp),
 which is exp(logp) without the rounding of the stored float16 values.
 
+For error analysis it also prints, per class, recall, precision and the class its
+points are most often taken for, and saves the confusion matrix. These describe the
+errors; they are not among the metrics of PLAN §9.
+
 Only router_train and router_dev can be scored here. final_eval is scored once, by
 its own script, after everything is frozen (PLAN §4 rule 6). Needs no GPU.
 Writes results/eval/<expert>_<role>.json.
@@ -47,6 +51,22 @@ def frame_inputs(dump_root: Path, data_root: Path, expert: str, sequence: int, f
     return target, xyz, prob / prob.sum(axis=1, keepdims=True)
 
 
+def class_diagnostics(confusion: np.ndarray, names: list[str]) -> dict:
+    """Per class: recall, precision and the most frequent wrong answer. `confusion`: row = true, column = predicted."""
+    out = {}
+    for c, name in enumerate(names):
+        truth, predicted, hit = int(confusion[c].sum()), int(confusion[:, c].sum()), int(confusion[c, c])
+        wrong = confusion[c].copy()
+        wrong[c] = 0
+        other = int(wrong.argmax())
+        confused = truth > 0 and wrong[other] > 0
+        out[name] = {"points": truth, "recall": hit / truth if truth else None,
+                     "precision": hit / predicted if predicted else None,
+                     "mostly_taken_for": names[other] if confused else None,
+                     "taken_for_share": float(wrong[other] / truth) if confused else None}
+    return out
+
+
 def percent(value: float | None) -> str:
     return "  n/a" if value is None else f"{100 * value:5.1f}"
 
@@ -80,9 +100,12 @@ def main() -> int:
         if done % 200 == 0 or done == len(frames):
             print(f"  {done}/{len(frames)} frames, {(time.time() - started) / done:.3f} s per frame", flush=True)
     result = evaluator.summary()
+    confusion = evaluator.confusion.sum(axis=0)
+    diagnostics = class_diagnostics(confusion, evaluator.cfg["class_names"])
     sample = args.frames_per_role is not None and len(frames) < len(splits.frames(args.role))
     report = {"expert": args.expert, "role": args.role, "sample_only": sample, "frames": len(frames),
-              "source": source, "seconds": round(time.time() - started, 1), **result}
+              "source": source, "seconds": round(time.time() - started, 1), **result,
+              "class_diagnostics": diagnostics, "confusion_rows_true_columns_predicted": confusion.tolist()}
     name = f"{args.expert}_{args.role}" + ("_sample" if sample else "")
     write_json(results_dir("eval") / f"{name}.json", report)
     np.save(results_dir("eval") / f"{name}_frame_confusions.npy", np.stack(evaluator.per_frame))  # for the bootstrap
@@ -101,6 +124,17 @@ def main() -> int:
     names = cfg["class_names"]
     for row in range(0, len(names), 5):
         print("  " + " | ".join(f"{n} {percent(result['iou'][n])}" for n in names[row:row + 5]))
+    print("per class: labelled points, recall and precision (%), and what its points are most often taken for:")
+    width = max(len(n) for n in names)
+    for n in names:
+        d = diagnostics[n]
+        if not d["points"]:
+            print(f"  {n:<{width}}  no labelled point" + (f" | precision {percent(d['precision'])}"
+                                                           if d["precision"] is not None else ""))
+            continue
+        print(f"  {n:<{width}} {d['points']:>12,} | recall {percent(d['recall'])} | precision {percent(d['precision'])} | "
+              + (f"taken for {d['mostly_taken_for']} {percent(d['taken_for_share'])}%" if d["mostly_taken_for"]
+                 else "never taken for another class"))
     print("mIoU per range bin (3D distance):")
     for b in result["range_bins"]:
         high = "+" if b["to_m"] is None else f"-{b['to_m']:g}"

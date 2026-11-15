@@ -170,7 +170,7 @@ The remaining steps are added as they are built: pack the data, train the two ex
     protocol/dumps.py                   the format of the experts' per-point outputs, and its checks
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
-                                        check_dumps.py
+                                        check_dumps.py, eval_expert.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             router, baselines, losses, training
     eval/                               metrics

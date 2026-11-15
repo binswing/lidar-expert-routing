@@ -87,10 +87,11 @@ sh(f"{PY} scripts/molab/job.py start --name cenet --dir {PERSIST}/jobs -- {PY} s
 
 ```python
 # cell 5: look at the background job. Run it whenever you want to see how far it is.
-# When it shows "epoch 160/160 done" and "ended ..., exit code 0", download the notebook as: 07_cenet_full_run.ipynb
+# When it shows "160 epochs done of 160" and "ended ..., exit code 0", download the notebook as: 07_cenet_full_run.ipynb
 INSTALLED
-sh(f"{PY} scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs --lines 12", cwd=REPO)
-sh(f"grep -h -e 'done (stage' -e '=== job' {PERSIST}/jobs/cenet.log | tail -200", cwd=REPO)
+sh(f"{PY} scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs --lines 6", cwd=REPO)
+sh(f"{PY} scripts/run_history.py --run cenet-v1", cwd=REPO)
+sh(f"grep -h -e '=== job' {PERSIST}/jobs/cenet.log; ls -la {PERSIST} {PERSIST}/jobs", cwd=REPO)
 ```
 
 ```python
@@ -106,7 +107,8 @@ sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_dev", cwd=REPO)
 What cells 4, 5 and 6 do now:
 
 - Cell 4 prepares the session (patched upstream code, `expert_train` on disk) and starts `scripts/train_cenet.py` as a background job. The job continues the run `cenet-v1` from its last checkpoint in the private checkpoint repo (epoch 1 was trained on 15 Nov) and uploads a checkpoint after every epoch. The cell returns after about half a minute; the job keeps running when the cell has finished and the tab is closed.
-- Cell 5 shows whether the job is running, the last lines of its log, one line per finished epoch, and every start and end of the job.
+- Cell 5 shows whether the job is running and the last lines of its log; then every finished epoch of the run, read by `scripts/run_history.py` from the run's saved state (`state.json`, uploaded with every checkpoint), with a note wherever training paused, and whether the checkpoint repo holds the same epochs as this session's disk; then the starts and ends of the job in this session and the contents of the persistent folder.
+- The job's log covers the current session only. On 15 Nov the log of the session before was no longer in the persistent folder (cause unknown; the `ls` line is there to find out). Nothing is lost by that: the checkpoint and the epoch records are in the checkpoint repo.
 - The run needs about 23 hours (8 h for stage 1, 4.6 h for stage 2, 10 h for stage 3; projected from 300 steps per stage on 15 Nov), and a molab session lasts at most 12. **Whenever cell 5 says `not running` before epoch 160 is done, run cell 4 again**: the job carries on from the last uploaded checkpoint. At most one epoch is lost (5 to 20 minutes).
 - Running cell 4 while the job is running starts nothing new.
 - To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name cenet --dir {PERSIST}/jobs", cwd=REPO)`.

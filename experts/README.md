@@ -5,7 +5,7 @@ Upstream code is never copied into this repo. Each expert is a pinned upstream c
 | Expert | Upstream | Licence | Pinned commit | Patch | Status (15 Nov) |
 | --- | --- | --- | --- | --- | --- |
 | SpUNet (voxel) | [Pointcept](https://github.com/Pointcept/Pointcept), `configs/semantic_kitti/semseg-spunet-v1m1-0-base.py` | MIT | `77f87abe69bf098ebccf3e9b08400963954af6ac` (main, 2 Nov 2026) | `pointcept.patch` | **trained**: 50 of 50 epochs on molab, finished 15 Nov (run `spunet-v1`, last checkpoint in the private checkpoint repo). Alignment test passed on 10 `router_dev` frames; not scored yet |
-| CENet (range image) | [CENet](https://github.com/huixiancheng/CENet), `config/arch/senet-512.yml`, `senet-1024p.yml`, `senet-2048p.yml` | MIT | `9a84103d186a1f93637cae3d96426760deb04140` (main, 28 Mar 2023) | `cenet.patch` | code done; on molab, 15 Nov: epoch 1 of 160 trained (4.9 min), alignment test passed on 10 frames. Full run (about 23 h) not started |
+| CENet (range image) | [CENet](https://github.com/huixiancheng/CENet), `config/arch/senet-512.yml`, `senet-1024p.yml`, `senet-2048p.yml` | MIT | `9a84103d186a1f93637cae3d96426760deb04140` (main, 28 Mar 2023) | `cenet.patch` | code done; on molab, 15 Nov: epoch 1 of 160 trained (4.9 min), alignment test passed on 10 frames. Full run (about 23 h) under way since 15 Nov |
 
 Get the patched checkout (clone, pinned commit, patch; safe to repeat):
 

@@ -18,7 +18,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
 | Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
-| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed, not scored yet. CENet: epoch 1 of 160 done; the full run (about 23 h) is proposed and waits for approval |
+| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed, not scored yet. CENet: the full run (about 23 h, upstream schedule) is under way since 15 Nov; 8 of 160 epochs at the last look |
 | Router, baselines, results | not started |
 
 No experiment has been run yet, so this repo contains no results.
@@ -170,7 +170,7 @@ The remaining steps are added as they are built: pack the data, train the two ex
     protocol/dumps.py                   the format of the experts' per-point outputs, and its checks
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
-                                        check_dumps.py, eval_expert.py
+                                        check_dumps.py, eval_expert.py, run_history.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             router, baselines, losses, training
     eval/                               metrics

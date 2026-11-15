@@ -77,56 +77,49 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the full training run of the voxel expert, SpUNet, as a background job (PLAN §5.1).
-# About 5 hours on the GPU. Start it only once that is agreed in the chat.
+# cell 4: the current task. Now: the range-image expert, CENet: checks, timing, its first epoch (PLAN §5.2),
+# and the alignment test of the finished SpUNet model. Download the notebook afterwards as: 06_cenet_check.ipynb
 INSTALLED  # makes marimo run cell 3 first
 sh(f"{PY} -m experts.upstream", cwd=REPO)
 sh(f"{PY} -m pytest -q", cwd=REPO)
 sh(f"{PY} scripts/restore_data.py --roles expert_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/molab/job.py start --name spunet --dir {PERSIST}/jobs -- {PY} scripts/train_spunet.py", cwd=REPO)
-sh(f"{PY} scripts/data_extent.py", cwd=REPO)  # runs beside the training job; adds the count of labels beyond 50 m
-```
-
-```python
-# cell 5: look at the background job. Run it whenever you want to see how far it is.
-# When it shows "ended ..., exit code 0", download the notebook as: 05_spunet_full_run.ipynb
-INSTALLED
-sh(f"{PY} scripts/molab/job.py status --name spunet --dir {PERSIST}/jobs --lines 15", cwd=REPO)
-sh(f"grep -h 'done:' {PERSIST}/jobs/spunet.log | tail -60", cwd=REPO)
-```
-
-What cells 4 and 5 do now:
-
-- Cell 4 prepares the session (patched Pointcept, tests, data on disk) and starts `scripts/train_spunet.py` as a background job. The job continues the run `spunet-v1` from its last checkpoint in the private checkpoint repo (epoch 1 was trained on 14 Nov) and uploads a checkpoint after every epoch. The cell returns after about half a minute; the job keeps running when the cell has finished and the tab is closed.
-- Cell 5 shows whether the job is running, the last lines of its log, and one line per finished epoch.
-- If cell 5 says `not running` before epoch 50 is done (for example because molab ended the session), run cell 4 again: it restores the data if needed and the job carries on from the last uploaded checkpoint. At most one epoch (6 minutes) is lost.
-- Running cell 4 while the job is running starts nothing new.
-- To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name spunet --dir {PERSIST}/jobs", cwd=REPO)`.
-
-### The next step: the CENet check
-
-Use this as cell 4 once cell 5 shows that the SpUNet job has ended (or before starting it). Do not run it while the SpUNet job is running: both would share the GPU and the timing would be wrong. Download the notebook afterwards as `06_cenet_check.ipynb`.
-
-```text
-# cell 4: the current task. Now: the range-image expert, CENet: checks, timing, its first epoch (PLAN §5.2).
-# Download the notebook afterwards as: 06_cenet_check.ipynb
-INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m experts.upstream", cwd=REPO)
-sh(f"{PY} -m pytest -q", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles expert_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10", cwd=REPO)
+sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_dev", cwd=REPO)
 sh(f"{PY} scripts/train_cenet.py --time-stages 300", cwd=REPO)
 sh(f"{PY} scripts/train_cenet.py --until-epoch 1", cwd=REPO)
 sh(f"{PY} scripts/dump_cenet.py --run cenet-v1 --roles router_dev --frames-per-role 10", cwd=REPO)
 sh(f"{PY} scripts/check_dumps.py --experts cenet --roles router_dev", cwd=REPO)
 ```
 
-It times 300 training steps at each of CENet's three image widths (nothing is kept), trains the real first epoch (2,539 steps of 6 scans at 64 × 512) and uploads its checkpoint, then writes and checks the outputs of 10 `router_dev` scans. None of these times is measured yet.
+```python
+# cell 5: look at a background job. Run it whenever you want to see how far it is.
+INSTALLED
+sh(f"{PY} scripts/molab/job.py status --name spunet --dir {PERSIST}/jobs --lines 15", cwd=REPO)
+sh(f"grep -h 'done:' {PERSIST}/jobs/spunet.log | tail -60", cwd=REPO)
+```
+
+What cell 4 does now (no background job this time; cell 5 is not needed):
+
+| Step | What | Rough time |
+| --- | --- | --- |
+| `experts.upstream` | clones Pointcept and CENet at their pinned commits and applies our patches | seconds |
+| `pytest` | the test suite, now with a tiny CENet run on synthetic scans | 3-6 min |
+| `restore_data.py` | `expert_train` and `router_dev` (40 GB) to `/tmp/data`; skipped if they are there | 1.5-4 min |
+| `dump_spunet.py`, `check_dumps.py --experts spunet` | outputs of 10 `router_dev` scans from the finished SpUNet model (epoch 50), then the alignment test | under a minute |
+| `train_cenet.py --time-stages 300` | 300 training steps at each of CENet's three image widths, from untrained weights; nothing is kept | not measured yet |
+| `train_cenet.py --until-epoch 1` | CENet's real first epoch (2,539 steps of 6 scans at 64 x 512), checkpoint uploaded | not measured yet |
+| `dump_cenet.py`, `check_dumps.py --experts cenet` | outputs of 10 `router_dev` scans from that checkpoint, then the alignment test | under a minute |
+
+Running the cell again trains nothing more and skips what is done.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
 - the pilot: `scripts/pack_data.py --sequences 4 --keep-originals /tmp/originals`, then `scripts/restore_data.py --sequences 4 --compare-with /tmp/originals`;
 - the full data run of 13 Nov: `scripts/pack_data.py` (35 min for 53 shards), then `scripts/restore_data.py --roles expert_train router_train router_dev final_eval` (2 min, writes 57 GB to `/tmp/data`), then `SEMANTICKITTI_ROOT=/tmp/data/dataset python -m pytest -q tests/test_splits.py`;
-- the SpUNet check of 14 Nov: `scripts/data_extent.py`, `scripts/train_spunet.py --until-epoch 1`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts spunet --roles router_dev`.
+- the SpUNet check of 14 Nov: `scripts/data_extent.py`, `scripts/train_spunet.py --until-epoch 1`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts spunet --roles router_dev`;
+- the full SpUNet run of 14-15 Nov, as a background job: `scripts/molab/job.py start --name spunet --dir {PERSIST}/jobs -- {PY} scripts/train_spunet.py` (49 epochs in 4.2 h), and `scripts/data_extent.py`.
+
+A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
 A later session gets its data with `scripts/restore_data.py --roles <the roles it needs>`.
 
@@ -163,8 +156,8 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `day_1_checks.ipynb` | data pipeline pilot on sequence 04, 13 Nov |
 | `data.ipynb` | sequences 00-10 packed and restored, 13 Nov |
 | `SpUNet_check.ipynb` | SpUNet checks and first epoch, 14 Nov |
-| `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50 (next) |
-| `06_cenet_check.ipynb` | CENet checks, timing and first epoch (after that) |
+| `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50, 14-15 Nov |
+| `06_cenet_check.ipynb` | CENet checks, timing and first epoch; alignment test of the finished SpUNet (next) |
 
 `scripts/molab/result/` is git-ignored.
 

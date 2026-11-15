@@ -7,8 +7,9 @@
 `start` detaches the command from the cell: it keeps running when the cell has
 finished and the tab is closed (day-1 check d). Everything the command prints goes
 to <dir>/<name>.log, with a line when it starts and a line with the exit code when
-it ends. Put --dir in the folder that persists between sessions, so the log is
-still there if molab ends the session.
+it ends. The log lasts as long as the session: no folder on molab was found to
+survive a new session (PLAN §3). The lasting record of a training run is its
+state.json in the checkpoint repo (scripts/run_history.py).
 
 `start` is safe to repeat. marimo re-runs cells on its own, so while a job of this
 name is running, `start` starts nothing and prints the status instead. Starting

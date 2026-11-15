@@ -18,7 +18,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
 | Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
-| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed, not scored yet. CENet: the full run (about 23 h, upstream schedule) is under way since 15 Nov; 8 of 160 epochs at the last look |
+| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed; **61.2% mIoU on `router_dev`** (15 Nov, PLAN §16). CENet: the full run (about 23 h, upstream schedule) is under way since 15 Nov; 11 of 160 epochs at the last look |
 | Router, baselines, results | not started |
 
 No experiment has been run yet, so this repo contains no results.

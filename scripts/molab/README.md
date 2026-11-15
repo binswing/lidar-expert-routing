@@ -27,7 +27,7 @@ TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 SECRETS = [os.environ.get(name, "").strip() for name in ("GITHUB_TOKEN", "HF_TOKEN", "KITTI_VELODYNE_URL")]
 REPO = "/tmp/LiDAR_seg_test"
 PY = shlex.quote(sys.executable)                    # the notebook's own Python, so the scripts see its packages
-PERSIST = shlex.quote(os.path.abspath("storage"))   # the folder that survives between sessions
+PERSIST = shlex.quote(os.path.abspath("storage"))   # holds the job logs; it does not outlive the session (PLAN §3)
 
 def hide(text):  # the secrets are never printed
     for secret in SECRETS:
@@ -91,7 +91,7 @@ sh(f"{PY} scripts/molab/job.py start --name cenet --dir {PERSIST}/jobs -- {PY} s
 INSTALLED
 sh(f"{PY} scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs --lines 6", cwd=REPO)
 sh(f"{PY} scripts/run_history.py --run cenet-v1", cwd=REPO)
-sh(f"grep -h -e '=== job' {PERSIST}/jobs/cenet.log; ls -la {PERSIST} {PERSIST}/jobs", cwd=REPO)
+sh(f"grep -h -e '=== job' {PERSIST}/jobs/cenet.log", cwd=REPO)
 ```
 
 ```python
@@ -107,8 +107,8 @@ sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_dev", cwd=REPO)
 What cells 4, 5 and 6 do now:
 
 - Cell 4 prepares the session (patched upstream code, `expert_train` on disk) and starts `scripts/train_cenet.py` as a background job. The job continues the run `cenet-v1` from its last checkpoint in the private checkpoint repo (epoch 1 was trained on 15 Nov) and uploads a checkpoint after every epoch. The cell returns after about half a minute; the job keeps running when the cell has finished and the tab is closed.
-- Cell 5 shows whether the job is running and the last lines of its log; then every finished epoch of the run, read by `scripts/run_history.py` from the run's saved state (`state.json`, uploaded with every checkpoint), with a note wherever training paused, and whether the checkpoint repo holds the same epochs as this session's disk; then the starts and ends of the job in this session and the contents of the persistent folder.
-- The job's log covers the current session only. On 15 Nov the log of the session before was no longer in the persistent folder (cause unknown; the `ls` line is there to find out). Nothing is lost by that: the checkpoint and the epoch records are in the checkpoint repo.
+- Cell 5 shows whether the job is running and the last lines of its log; then every finished epoch of the run, read by `scripts/run_history.py` from the run's saved state (`state.json`, uploaded with every checkpoint), with a note wherever training paused, and whether the checkpoint repo holds the same epochs as this session's disk; then the starts and ends of the job in this session.
+- The job's log covers the current session only: the `storage` folder does not survive a new session (seen on 15 Nov, PLAN §3). Nothing is lost by that: the checkpoint and the epoch records are in the checkpoint repo. Only a comment changed in cell 1 for this, so the cell in the notebook can stay as it is.
 - The run needs about 23 hours (8 h for stage 1, 4.6 h for stage 2, 10 h for stage 3; projected from 300 steps per stage on 15 Nov), and a molab session lasts at most 12. **Whenever cell 5 says `not running` before epoch 160 is done, run cell 4 again**: the job carries on from the last uploaded checkpoint. At most one epoch is lost (5 to 20 minutes).
 - Running cell 4 while the job is running starts nothing new.
 - To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name cenet --dir {PERSIST}/jobs", cwd=REPO)`.
@@ -162,7 +162,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50, 14-15 Nov |
 | `06_cenet_check.ipynb` | CENet checks, timing and first epoch; alignment test of the finished SpUNet, 15 Nov |
 | `07_cenet_full_run.ipynb` | CENet epochs 2 to 160 (next, cells 4 and 5) |
-| `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev` (next, cell 6) |
+| `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev`, 15 Nov; also the CENet history up to epoch 11 |
 
 `scripts/molab/result/` is git-ignored.
 

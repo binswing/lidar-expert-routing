@@ -17,8 +17,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Data pipeline (`scripts/pack_data.py`, `restore_data.py`) | done, 13 Nov: sequences 00-10 are in the private data repo (54 shards, 23,201 scans, 2,848,639,094 points, 22.79 GB); restored on molab and checked against the split lists and the day-1 counts (PLAN §16) |
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
-| Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | written; tested on a laptop GPU with synthetic scans (three stages with a stop and resume, outputs, check). Not yet run on molab or on real data |
-| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); not evaluated yet. CENet: not started |
+| Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
+| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed, not scored yet. CENet: epoch 1 of 160 done; the full run (about 23 h) is proposed and waits for approval |
 | Router, baselines, results | not started |
 
 No experiment has been run yet, so this repo contains no results.

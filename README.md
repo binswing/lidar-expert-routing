@@ -61,11 +61,13 @@ Decision rule, over seeds 0, 1, 2:
 
     mean(router) − mean(stacking) > max(range(router), range(stacking)),   range = max − min over seeds
 
+**Second comparison (added 17 Nov 2026, before any router was written or trained):** the router against the best baseline of any kind on `router_dev`, chosen among baselines 1 to 7 at Gate 2, with the same rule (a baseline without seeds has range 0). It is reported beside the primary result and replaces nothing. It was added because, with one seed, both stacking baselines scored below the best single expert, so the primary rule alone would be passed by a router that merely matched plain averaging.
+
 Secondary results are always reported and never promoted to the headline: mIoU on points at 30 m or more; calibration (ECE, NLL, Brier) before and after post-hoc calibration; the mIoU drop when half of the 64 laser rows are removed at test time.
 
 Gates:
 
-- **Gate 1, 22 Nov** (`router_dev`): continue if the oracle is at least about 3 mIoU above the best single expert and averaging or stacking beats the best single expert.
+- **Gate 1, 22 Nov** (`router_dev`): continue if the oracle is at least about 3 mIoU above the best single expert and averaging or stacking beats the best single expert. Measured by 17 Nov: the oracle is 10.4 points above and plain averaging 2.5 points above, so the project continues; stacking is below the single expert.
 - **Gate 2, 29 Nov** (`router_dev`): apply the decision rule. If it fails, the report is a negative result with full ablations, and `final_eval` still runs once for every method.
 
 ## Method
@@ -101,7 +103,7 @@ All use the same two experts and the same splits. Learned baselines train on `ro
 4. Class-wise static weights.
 5. Global learned weights.
 6. **Stacking MLP (the key control):** sees both experts' log-probabilities plus every router input, has more capacity than the router, and uses the same loss, optimizer, epochs and seeds.
-   - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, so it can still output the two classes that `router_train` lacks.
+   - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, meant to keep the two classes that `router_train` lacks. With seed 0 it did not: like plain stacking it never predicts bicyclist (PLAN §16, 17 Nov).
 7. AMVNet-style refinement (simplified).
 8. Calibration baselines: global temperature scaling and depth-aware scaling (DeptS).
 

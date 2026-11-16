@@ -102,7 +102,7 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now trains and scores the two stacking baselines with seed 0:
+- Cell 4 still holds the stacking run of 17 Nov. Running it again trains nothing: both runs are in the checkpoint repo and are reported from there. What it did:
   1. runs the tests of the new training code on molab (on the laptop they only run in a second environment);
   2. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brings both experts' stored outputs for both roles back from the outputs repo (37 GB);
   3. `scripts/fit_feature_stats.py` computes the input statistics once more, now also for the experts' 38 log-probabilities, which the stacking models read too (about 1 minute; it replaces the file of 17 Nov in the checkpoint repo). From then on the script reuses the stored file;
@@ -172,7 +172,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
 | `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
 | `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
-| `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev` (next, cell 4) |
+| `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

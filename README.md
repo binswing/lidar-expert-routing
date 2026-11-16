@@ -23,10 +23,10 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | done on `router_dev`, 17 Nov: mean of probabilities **63.6% mIoU**, mean of log-probabilities 62.5%, oracle 71.6% (best single expert 61.2%; PLAN §16) |
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
 | Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
-| Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | code written and tested on the laptop with made-up scans; not yet run on molab |
+| Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | one seed trained and scored on molab, 17 Nov: both reach 54.9% mIoU on `router_dev`, below the best single expert (61.2%); both never predict bicyclist, a class `router_train` does not contain (PLAN §16). Seeds 1 and 2 not run yet |
 | Router | not started |
 
-Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), and the oracle ceiling 71.6%. Nothing learned has been trained on top of the experts yet.
+Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 54.9% each (one seed), and the oracle ceiling 71.6%. The router itself is not written yet.
 
 ## Data protocol
 

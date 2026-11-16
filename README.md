@@ -18,11 +18,12 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
 | Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
-| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); **61.2% mIoU on `router_dev`**, 60.1% on `router_train` (PLAN §16). CENet: trained, 160 of 160 epochs (23.5 h on molab over three sessions, finished 16 Nov); not scored yet |
-| Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | SpUNet: stored for `router_train` and `router_dev` and compared bit for bit on molab, 15 Nov (41 shards, 18.38 GB). CENet: next |
+| Trained experts | SpUNet: 50 of 50 epochs (4.3 h on molab, finished 15 Nov); **61.2% mIoU on `router_dev`**, 60.1% on `router_train`. CENet: 160 of 160 epochs (23.5 h over three sessions, finished 16 Nov); **54.6% mIoU on `router_dev`**, 55.6% on `router_train` (all numbers in PLAN §16) |
+| Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | done for both experts, `router_train` and `router_dev`: 82 shards, 37.25 GB, each expert's copy compared bit for bit on molab (15 and 16 Nov) |
+| Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | code written and tested on the laptop; not yet run on molab |
 | Router, baselines, results | not started |
 
-First result (15 Nov): the voxel expert alone scores 61.2% mIoU on `router_dev` (all numbers in PLAN §16). No fused result exists yet.
+Results so far: each expert alone on `router_dev`, 61.2% mIoU for the voxel expert and 54.6% for the range expert (all numbers in PLAN §16). No fused result exists yet.
 
 ## Data protocol
 
@@ -172,9 +173,10 @@ The remaining steps are added as they are built: pack the data, train the two ex
     protocol/dump_store.py              the shards those outputs are stored in on Hugging Face
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
-                                        check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py
+                                        check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py,
+                                        eval_fusion.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
-    router/                             router, baselines, losses, training
+    router/                             fusion.py (the two averages); to come: router, learned baselines, losses, training
     eval/                               metrics
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

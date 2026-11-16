@@ -77,18 +77,13 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the range expert's outputs: write them, store them in the private outputs repo, score them (PLAN §5.3).
-# About 30 to 40 minutes; uploads 18.9 GB. Run it only once that is agreed in the chat.
-# Download the notebook afterwards as: 10_cenet_outputs_stored.ipynb
+# cell 4: the current task. Now: fusion without training on the dev split: the two averages and the oracle (PLAN §6 Gate 1, §8).
+# About 10 minutes. Nothing is trained or uploaded; it downloads 10 GB of our stored outputs.
+# Download the notebook afterwards as: 11_fusion_without_training.ipynb
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m experts.upstream", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev --reuse-stored", cwd=REPO)
-sh(f"{PY} scripts/check_dumps.py --experts cenet --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/pack_dumps.py --expert cenet", cwd=REPO)
-sh(f"{PY} scripts/restore_dumps.py --experts cenet --compare-with /tmp/dumps --no-write --workers 4", cwd=REPO)
-sh(f"{PY} scripts/eval_expert.py --expert cenet --role router_dev", cwd=REPO)
-sh(f"{PY} scripts/eval_expert.py --expert cenet --role router_train", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles router_dev", cwd=REPO)
+sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet --roles router_dev", cwd=REPO)
+sh(f"{PY} scripts/eval_fusion.py --role router_dev", cwd=REPO)
 ```
 
 ```python
@@ -103,16 +98,13 @@ INSTALLED
 
 What cells 4, 5 and 6 do now:
 
-- Both experts are trained, so no background job is running and cells 5 and 6 are empty. Replace their old contents with the two short blocks above: the old cell 6 would compute SpUNet's outputs a second time.
-- Cell 4 does for CENet what cell 6 did for SpUNet on 15 Nov, step by step:
-  1. puts the scans of `router_train` and `router_dev` on the disk (10 GB);
-  2. `scripts/dump_cenet.py` writes the finished model's outputs (the model of epoch 160, at 64 x 2048) for all 3,893 scans of the two roles to `/tmp/dumps`: 18.4 GB of log-probabilities plus the `lost_pixel` flags. How long a scan takes at this width is not measured yet; the first progress line shows it;
-  3. the alignment test on 10 frames per role;
-  4. `scripts/pack_dumps.py` repeats the alignment test and uploads nothing if it fails. Otherwise it packs the outputs into 41 shards and uploads them to the private outputs repo (18.9 GB), one commit per shard, then the manifest. If it is interrupted, running the cell again finishes the upload;
-  5. `scripts/restore_dumps.py --compare-with /tmp/dumps --no-write` downloads every shard again and compares it bit for bit with the files on the disk;
-  6. scores the outputs on `router_dev` and on `router_train`.
-- `--reuse-stored` makes the cell safe to run again in a new session: once the outputs are in the repo, they are restored from there and nothing is computed a second time. A repeated computation could differ in the last bits; every session must work with the stored values.
-- A later session gets both experts' stored outputs with `scripts/restore_dumps.py --experts spunet cenet`.
+- Both experts are trained, so no background job is running and cells 5 and 6 are empty.
+- Cell 4 now measures what fusing the two experts can give before anything is trained:
+  1. puts the scans and labels of `router_dev` on the disk (2.7 GB);
+  2. `scripts/restore_dumps.py` brings both experts' stored outputs for `router_dev` back from the outputs repo (10.4 GB), bit for bit as stored;
+  3. `scripts/eval_fusion.py` scores six things on all 1,101 scans: each expert alone (these must repeat 61.2% and 54.6%), the mean of their probabilities, the mean of their log-probabilities, and two ceilings that use the labels (the oracle and "either expert right"). It also prints where each expert is right per range bin, and the two Gate 1 numbers that need no training.
+- It needs no approval: nothing is trained and nothing is uploaded.
+- A later session gets both experts' stored outputs for both roles with `scripts/restore_dumps.py --experts spunet cenet`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -124,6 +116,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 6 of 15 Nov, SpUNet on the dev split: `scripts/restore_data.py --roles router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev`, `scripts/check_dumps.py --experts spunet --roles router_dev`, `scripts/eval_expert.py --expert spunet --role router_dev` (61.2% mIoU).
 - the full CENet run of 15-16 Nov, as a background job: `scripts/molab/job.py start --name cenet --dir {PERSIST}/jobs -- {PY} scripts/train_cenet.py` in cell 4 (rerun in each new session; 160 epochs, 23.5 h over three sessions), with cell 5 showing `scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs` and `scripts/run_history.py --run cenet-v1`.
 - cell 6 of 15 Nov, SpUNet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev`, `scripts/check_dumps.py --experts spunet --roles router_train router_dev`, `scripts/pack_dumps.py --expert spunet`, `scripts/restore_dumps.py --experts spunet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert spunet --role router_dev` and `--role router_train`.
+- cell 4 of 16 Nov, CENet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev --reuse-stored`, `scripts/check_dumps.py --experts cenet --roles router_train router_dev`, `scripts/pack_dumps.py --expert cenet`, `scripts/restore_dumps.py --experts cenet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert cenet --role router_dev` and `--role router_train` (54.6% and 55.6% mIoU).
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -167,7 +160,8 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `07_cenet_full_run.ipynb` | CENet epochs 2 to 160, 15-16 Nov (saved in a later session: the history of all 160 epochs) |
 | `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev`, 15 Nov; also the CENet history up to epoch 11 |
 | `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored, 15 Nov |
-| `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored (next, cell 4) |
+| `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored, 16 Nov |
+| `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev` (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

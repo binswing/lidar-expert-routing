@@ -99,7 +99,7 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now measures what fusing the two experts can give before anything is trained:
+- Cell 4 still holds the run of 17 Nov (it is safe to repeat and takes about 10 minutes); the next task will replace it. It measures what fusing the two experts can give before anything is trained:
   1. puts the scans and labels of `router_dev` on the disk (2.7 GB);
   2. `scripts/restore_dumps.py` brings both experts' stored outputs for `router_dev` back from the outputs repo (10.4 GB), bit for bit as stored;
   3. `scripts/eval_fusion.py` scores six things on all 1,101 scans: each expert alone (these must repeat 61.2% and 54.6%), the mean of their probabilities, the mean of their log-probabilities, and two ceilings that use the labels (the oracle and "either expert right"). It also prints where each expert is right per range bin, and the two Gate 1 numbers that need no training.
@@ -161,7 +161,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev`, 15 Nov; also the CENet history up to epoch 11 |
 | `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored, 15 Nov |
 | `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored, 16 Nov |
-| `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev` (next, cell 4) |
+| `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

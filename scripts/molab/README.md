@@ -100,7 +100,7 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now fits the experts' temperatures and repeats the fusion scores with them:
+- Cell 4 still holds the temperature run of 17 Nov (safe to repeat; the next task will replace it). It fits the experts' temperatures and repeats the fusion scores with them:
   1. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB);
   2. `scripts/restore_dumps.py` brings both experts' stored outputs for both roles back from the outputs repo (37 GB), bit for bit as stored;
   3. `scripts/fit_temperatures.py` finds, for each expert, the one number T that makes `softmax(logp / T)` fit the labels of `router_train` best (lowest NLL), on the GPU. The NLL it prints at T = 1 must repeat the earlier `router_train` scores (0.776 for SpUNet, 0.634 for CENet). It writes `results/router/temperatures.json` and uploads it to the checkpoint repo as `router/temperatures.json`;
@@ -165,7 +165,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored, 15 Nov |
 | `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored, 16 Nov |
 | `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
-| `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them (next, cell 4) |
+| `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,6 +36,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from protocol import compact, dump_store, dumps  # noqa: E402
 from scripts import hf_store  # noqa: E402
 from scripts._common import results_dir, run_masked, write_json  # noqa: E402
+
+
+def stored(expert: str, checkpoint_sha256: str, roles) -> bool:
+    """True if the outputs repo holds the outputs of this checkpoint for every frame of `roles`."""
+    if f"{expert}/manifest.json" not in set(hf_store.listing("outputs")):
+        return False
+    with tempfile.TemporaryDirectory() as folder:
+        manifest = json.loads(hf_store.download("outputs", f"{expert}/manifest.json", Path(folder))
+                              .read_text(encoding="utf-8"))
+    return (manifest["source"].get("checkpoint_sha256") == checkpoint_sha256
+            and all(manifest["roles_complete"].get(role, False) for role in roles))
 
 
 def same_file(stored: np.ndarray, path: Path) -> bool:
@@ -172,7 +184,7 @@ def restore_expert(expert: str, args, pool: ThreadPoolExecutor) -> bool:
     return ok
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--experts", nargs="+", required=True, choices=dumps.EXPERTS)
     parser.add_argument("--roles", nargs="+", default=list(dump_store.ROLES), choices=dump_store.ROLES)
@@ -184,7 +196,7 @@ def main() -> int:
     parser.add_argument("--no-write", action="store_true", help="write no per-frame files (use with --compare-with)")
     parser.add_argument("--keep-shards", action="store_true", help="keep downloaded shards after using them")
     parser.add_argument("--workers", type=int, default=8)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.no_write and not args.compare_with:
         parser.error("--no-write does nothing without --compare-with")
     if args.compare_with and not args.no_write and args.compare_with.resolve() == args.out.resolve():

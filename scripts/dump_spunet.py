@@ -12,6 +12,10 @@ Only router-side frames are accepted. Frames whose output file exists are skippe
 so the script is safe to repeat. An output folder belongs to one checkpoint: the
 script refuses to add outputs of another checkpoint to it. Needs the data on disk
 and a GPU.
+
+With --reuse-stored the script first asks the outputs repo: if this checkpoint's
+outputs for the roles are stored there (scripts/pack_dumps.py), they are restored
+and nothing is computed, so a later session works with exactly the stored values.
 Writes results/dumps/spunet_<run>.json.
 """
 from __future__ import annotations
@@ -29,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experts import spunet, upstream  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
 from protocol.dumps import sample_frames, scan_path  # noqa: E402
-from scripts import hf_store  # noqa: E402
+from scripts import hf_store, restore_dumps  # noqa: E402
 from scripts._common import load_dotenv, results_dir, run_masked, write_json  # noqa: E402
 from scripts.train_spunet import CHECKPOINT, STATE  # noqa: E402
 
@@ -86,6 +90,9 @@ def main() -> int:
                         help="random weights: tests the pipeline only; the outputs mean nothing")
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"), help="where training runs live locally")
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--reuse-stored", action="store_true",
+                        help="if the outputs repo already holds this checkpoint's outputs for these roles, "
+                             "restore those instead of computing them again")
     args = parser.parse_args()
     if args.untrained:
         args.out = args.out / "_untrained"  # never next to the outputs of a trained model
@@ -117,6 +124,11 @@ def main() -> int:
                    "checkpoint_sha256": None if args.untrained else compact.sha256_of(checkpoint),
                    "epoch": state["epoch"] if state else None,
                    "recipe_sha256": state["recipe_sha256"] if state else None}
+    if args.reuse_stored and not args.untrained and args.frames_per_role is None and restore_dumps.stored(
+            EXPERT, fingerprint["checkpoint_sha256"], args.roles):
+        # a repeated computation can differ in the last bits; every session must work with the stored values
+        print("the outputs repo already holds these outputs: restoring them instead of computing them again", flush=True)
+        return restore_dumps.main(["--experts", EXPERT, "--roles", *args.roles, "--out", str(args.out)])
     refusal = dumps.claim(args.out, EXPERT, fingerprint)
     if refusal:
         print("STOP: " + refusal)

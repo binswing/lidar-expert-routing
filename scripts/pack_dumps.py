@@ -11,7 +11,9 @@ manifest of the expert is uploaded last.
 
 One expert folder in the repo holds the outputs of one checkpoint: the script stops
 if the repo already has outputs of another one. Outputs of untrained weights and
-outputs for final_eval are never stored.
+outputs for final_eval are never stored. Before anything is uploaded, the alignment
+test of scripts/check_dumps.py runs on 10 frames per role; outputs that fail it are
+not stored.
 
 Safe to repeat: a shard that is already in the repo is skipped, so an interrupted
 upload is finished by the next call. Needs the scans on disk (for the point counts)
@@ -32,10 +34,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protocol import compact, dump_store, dumps, splits  # noqa: E402
-from scripts import hf_store  # noqa: E402
+from scripts import check_dumps, hf_store  # noqa: E402
 from scripts._common import results_dir, run_masked, write_json  # noqa: E402
 
 MB = 1e6
+ALIGNMENT_FRAMES = 10   # per role, as in scripts/check_dumps.py
+MIN_ACCURACY = 0.5      # lowest accepted share of labelled points whose most likely class is the label
 
 
 def read_frame(dump_root: Path, data_root: Path, expert: str, sequence: int, frame: int) -> dict:
@@ -116,6 +120,19 @@ def main() -> int:
             print(f"STOP: {len(no_scan)} of {len(frames)} scans are not on disk, e.g. {no_scan[0]}. "
                   f"Run scripts/restore_data.py --roles {' '.join(args.roles)} first.")
         return 1
+
+    # the alignment test of PLAN §5.3 once more: what fails it is not stored
+    sample = [f for role in args.roles for f in dumps.sample_frames(role, ALIGNMENT_FRAMES)]
+    alignment = check_dumps.check_expert(args.dumps, args.data_root, expert, sample)
+    accuracy = alignment["accuracy"]
+    if alignment["problems"] or accuracy is None or accuracy < MIN_ACCURACY:
+        print(f"STOP: the alignment test failed on {len(sample)} sample frames: {len(alignment['problems'])} problems; "
+              "the most likely class equals the label for "
+              + ("no labelled point" if accuracy is None else f"{100 * accuracy:.1f}% of the labelled points")
+              + f" (required {100 * MIN_ACCURACY:.0f}%). Nothing was uploaded. scripts/check_dumps.py shows the details.")
+        return 1
+    print(f"alignment test on {len(sample)} sample frames: passed, the most likely class equals the label for "
+          f"{100 * accuracy:.1f}% of {alignment['scored_points']:,} labelled points", flush=True)
 
     in_repo: set[str] = set()
     if upload:

@@ -18,8 +18,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Metrics (`eval/metrics.py`) | done, with tests |
 | Voxel expert (SpUNet): patch, config changes, launcher with resume, per-point outputs, alignment test | done; clip-box check and alignment test (on the epoch-1 model) passed on molab, 14 Nov (PLAN §16) |
 | Range expert (CENet): patch, stage configs, launcher with resume, soft KNN outputs, `lost_pixel` flag | done; on molab, 15 Nov: timing of the three stages, first epoch, alignment test (on the epoch-1 model) passed (PLAN §16) |
-| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); alignment test passed; **61.2% mIoU on `router_dev`** (15 Nov, PLAN §16). CENet: the full run (about 23 h, upstream schedule) is under way since 15 Nov; 11 of 160 epochs at the last look |
-| Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | code written and tested on the laptop with made-up outputs; not yet run on molab |
+| Trained experts | SpUNet: trained, 50 of 50 epochs (4.3 h on molab, finished 15 Nov); **61.2% mIoU on `router_dev`**, 60.1% on `router_train` (PLAN §16). CENet: trained, 160 of 160 epochs (23.5 h on molab over three sessions, finished 16 Nov); not scored yet |
+| Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | SpUNet: stored for `router_train` and `router_dev` and compared bit for bit on molab, 15 Nov (41 shards, 18.38 GB). CENet: next |
 | Router, baselines, results | not started |
 
 First result (15 Nov): the voxel expert alone scores 61.2% mIoU on `router_dev` (all numbers in PLAN §16). No fused result exists yet.

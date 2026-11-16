@@ -25,17 +25,27 @@ def random_logp(rng: np.random.Generator, n: int) -> np.ndarray:
     return logits - np.log(np.exp(logits).sum(axis=1, keepdims=True))
 
 
-def make_outputs(root: Path, expert: str, sequence: int = 6, frames: int = DEV_FRAMES, source: dict = SOURCE) -> None:
-    """Tiny scans (3 to 7 points) under root/data and the expert's per-frame outputs under root/dumps."""
+def make_outputs(root: Path, expert: str, sequence: int = 6, frames: int = DEV_FRAMES, source: dict = SOURCE,
+                 says: int = 8) -> None:
+    """Tiny scans (3 to 7 points, all labelled road) under root/data and the expert's outputs under root/dumps.
+
+    The expert's most likely class is train id `says` for every point: 8 is road, so the default agrees with the labels.
+    """
     rng = np.random.default_rng(sequence)
     scans = dumps.scan_path(root / "data", sequence, 0).parent
+    labels = scans.parent / "labels"
     scans.mkdir(parents=True, exist_ok=True)
+    labels.mkdir(parents=True, exist_ok=True)
     assert dumps.claim(root / "dumps", expert, source) is None
     for frame in range(frames):
         n = 3 + frame % 5
         np.zeros((n, 4), dtype="<f4").tofile(scans / f"{frame:06d}.bin")
+        np.full(n, 40, dtype="<u4").tofile(labels / f"{frame:06d}.label")     # raw SemanticKITTI label 40 = road
+        logits = rng.normal(0, 4, (n, dumps.NUM_CLASSES))
+        logits[:, says] += 30
         extras = {name: rng.random(n) < 0.5 for name in dumps.EXTRAS[expert]}
-        dumps.write_frame(root / "dumps", expert, sequence, frame, random_logp(rng, n), extras=extras)
+        dumps.write_frame(root / "dumps", expert, sequence, frame,
+                          logits - np.log(np.exp(logits).sum(axis=1, keepdims=True)), extras=extras)
 
 
 @pytest.fixture
@@ -142,6 +152,7 @@ def test_pack_then_restore_gives_back_every_file_bit_for_bit(world, monkeypatch,
     assert pack(monkeypatch, tmp) == 0
     out = capsys.readouterr().out
     assert "packed 12 shards (0 already there, skipped): 1101 frames" in out
+    assert "alignment test on 10 sample frames: passed" in out
     assert "router_train NOT complete, router_dev complete" in out
     assert commits[0] == ["spunet/source.json"] and commits[-1] == ["spunet/manifest.json"]
     assert commits[1:-1] == [[f"spunet/seq06/shard{k:03d}.json", f"spunet/seq06/shard{k:03d}.npz"] for k in range(12)]
@@ -220,6 +231,52 @@ def test_local_shards_work_without_the_repo(world, monkeypatch, capsys):
     assert len(list((tmp / "shards" / "spunet" / "seq06").glob("*.npz"))) == 12   # local shards are never deleted
 
 
+# ---------------------------------------------------------------------------- a later session reuses what is stored
+
+def test_stored_says_whether_the_repo_holds_the_outputs_of_a_checkpoint(world, monkeypatch):
+    tmp, _, _ = world
+    sha = SOURCE["checkpoint_sha256"]
+    assert restore_dumps.stored("spunet", sha, ["router_dev"]) is False               # an empty repo
+    make_outputs(tmp, "spunet")
+    assert pack(monkeypatch, tmp) == 0
+    assert restore_dumps.stored("spunet", sha, ["router_dev"]) is True
+    assert restore_dumps.stored("spunet", sha, ["router_train", "router_dev"]) is False   # router_train is not there
+    assert restore_dumps.stored("spunet", sha, ["router_dev", "final_eval"]) is False     # never stored
+    assert restore_dumps.stored("spunet", "ef" * 32, ["router_dev"]) is False             # another checkpoint
+    assert restore_dumps.stored("cenet", sha, ["router_dev"]) is False                    # another expert
+
+
+@pytest.mark.parametrize("expert", ["spunet", "cenet"])
+def test_an_output_script_takes_stored_outputs_instead_of_computing_them_again(world, monkeypatch, capsys, expert):
+    """What a restarted notebook does: the cell that wrote the outputs runs again, on an empty disk."""
+    import importlib
+
+    from experts import upstream
+    from protocol import compact
+
+    script = importlib.import_module(f"scripts.dump_{expert}")
+    tmp, _, _ = world
+    monkeypatch.setattr(upstream, "use", lambda name: tmp / "no-upstream-code")   # computing would need it, and torch
+    run_dir = tmp / "work" / "tiny"
+    checkpoint = run_dir / ("model/model_last.pth" if expert == "spunet" else "stage3/SENet")
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(f"the weights of {expert}".encode())
+    state = ({"epoch": 50, "recipe": {"epochs": 50}} if expert == "spunet" else
+             {"epoch": 160, "recipe": {"stage_epochs": [100, 30, 30]}})
+    (run_dir / "state.json").write_text(json.dumps({**state, "recipe_sha256": "cd" * 32}))
+
+    # an earlier session wrote this checkpoint's outputs and stored them
+    make_outputs(tmp, expert, source={**SOURCE, "checkpoint_sha256": compact.sha256_of(checkpoint)})
+    assert pack(monkeypatch, tmp, expert) == 0
+    capsys.readouterr()
+
+    assert run(script, monkeypatch, "--run", "tiny", "--work", tmp / "work", "--roles", "router_dev",
+               "--data-root", tmp / "data", "--out", tmp / "session2", "--reuse-stored") == 0
+    out = capsys.readouterr().out
+    assert "restoring them instead of computing them again" in out and "restore: OK" in out
+    assert same_files(tmp / "dumps", tmp / "session2", expert)                    # bit for bit what was stored
+
+
 # ---------------------------------------------------------------------------- what is refused
 
 def test_outputs_that_must_not_be_stored_are_refused(world, monkeypatch, capsys):
@@ -258,6 +315,16 @@ def test_outputs_that_must_not_be_stored_are_refused(world, monkeypatch, capsys)
     assert pack(monkeypatch, tmp) == 1
     assert "outputs of another checkpoint (epoch 49" in capsys.readouterr().out
     assert len(commits) == before
+
+
+def test_outputs_that_fail_the_alignment_test_are_not_stored(world, monkeypatch, capsys):
+    """Well-formed outputs that do not match the labels: rows in the wrong order would look like this."""
+    tmp, repo, commits = world
+    make_outputs(tmp, "spunet", says=0)                                    # says car where the labels say road
+    assert pack(monkeypatch, tmp) == 1
+    out = capsys.readouterr().out
+    assert "the alignment test failed on 10 sample frames" in out and "0.0% of the labelled points" in out
+    assert commits == [] and not list(repo.iterdir())
 
 
 def test_restore_refuses_what_it_cannot_trust(world, monkeypatch, capsys):

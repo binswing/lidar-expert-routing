@@ -14,6 +14,10 @@ The image width is that of the stage the checkpoint was trained in (2048 for the
 finished model). Only router-side frames are accepted; frames whose output exists
 are skipped; an output folder belongs to one checkpoint. Needs the data on disk
 and a GPU. Writes results/dumps/cenet_<run>.json.
+
+With --reuse-stored the script first asks the outputs repo: if this checkpoint's
+outputs for the roles are stored there (scripts/pack_dumps.py), they are restored
+and nothing is computed, so a later session works with exactly the stored values.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experts import cenet, upstream  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
 from protocol.dumps import sample_frames, scan_path  # noqa: E402
-from scripts import hf_store  # noqa: E402
+from scripts import hf_store, restore_dumps  # noqa: E402
 from scripts._common import load_dotenv, results_dir, run_masked, write_json  # noqa: E402
 from scripts.train_cenet import CHECKPOINT, STATE, stage_folder  # noqa: E402
 
@@ -60,6 +64,9 @@ def main() -> int:
                         help="random weights at 64 x 2048: tests the pipeline only; the outputs mean nothing")
     parser.add_argument("--work", type=Path, default=Path("/tmp/work"), help="where training runs live locally")
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--reuse-stored", action="store_true",
+                        help="if the outputs repo already holds this checkpoint's outputs for these roles, "
+                             "restore those instead of computing them again")
     args = parser.parse_args()
     if args.untrained:
         args.out = args.out / "_untrained"  # never next to the outputs of a trained model
@@ -86,6 +93,11 @@ def main() -> int:
             hf_store.check("checkpoints", write=False)
             checkpoint = hf_store.download("checkpoints", f"{args.run}/{stage_folder(number)}/{CHECKPOINT}", args.work)
     stage = cenet.STAGES[number - 1]
+    if args.reuse_stored and not args.untrained and args.frames_per_role is None and restore_dumps.stored(
+            EXPERT, compact.sha256_of(checkpoint), args.roles):
+        # a repeated computation can differ in the last bits; every session must work with the stored values
+        print("the outputs repo already holds these outputs: restoring them instead of computing them again", flush=True)
+        return restore_dumps.main(["--experts", EXPERT, "--roles", *args.roles, "--out", str(args.out)])
     arch, data = cenet.build_arch_config(folder, stage), cenet.build_data_config(folder)
     source_note = ("UNTRAINED weights (pipeline test only)" if args.untrained else
                    f"checkpoint {checkpoint}, epoch {state['epoch']} of {sum(state['recipe']['stage_epochs'])}")

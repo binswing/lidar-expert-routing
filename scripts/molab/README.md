@@ -16,7 +16,7 @@ Checks (a) and (b) are `scripts/check_zips.py` and `scripts/class_counts.py`. Th
 
 ## Cells to run on molab
 
-The notebook has six cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the commands of the current task, cell 5 shows the state of a background job, and cell 6 holds a short task that can run beside that job. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
+The notebook has six cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the commands of the current task, cell 5 shows the state of a background job, and cell 6 holds a short task that can run beside that job. When no job is running, cells 5 and 6 are empty. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
 
 ```python
 # cell 1: setup. Runs once per session. The repo is private, so this needs a GitHub
@@ -77,53 +77,42 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the full training run of the range-image expert, CENet, as a background job (PLAN §5.2).
-# About 23 hours on the GPU, so it needs two or three sessions. Start it only once that is agreed in the chat.
+# cell 4: the current task. Now: the range expert's outputs: write them, store them in the private outputs repo, score them (PLAN §5.3).
+# About 30 to 40 minutes; uploads 18.9 GB. Run it only once that is agreed in the chat.
+# Download the notebook afterwards as: 10_cenet_outputs_stored.ipynb
 INSTALLED  # makes marimo run cell 3 first
 sh(f"{PY} -m experts.upstream", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles expert_train", cwd=REPO)
-sh(f"{PY} scripts/molab/job.py start --name cenet --dir {PERSIST}/jobs -- {PY} scripts/train_cenet.py", cwd=REPO)
-```
-
-```python
-# cell 5: look at the background job. Run it whenever you want to see how far it is.
-# When it shows "160 epochs done of 160" and "ended ..., exit code 0", download the notebook as: 07_cenet_full_run.ipynb
-INSTALLED
-sh(f"{PY} scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs --lines 6", cwd=REPO)
-sh(f"{PY} scripts/run_history.py --run cenet-v1", cwd=REPO)
-sh(f"grep -h -e '=== job' {PERSIST}/jobs/cenet.log", cwd=REPO)
-```
-
-```python
-# cell 6: a short task beside the background job. Now: store the voxel expert's outputs in the private outputs repo (PLAN §5.3).
-# About 25 minutes; uploads 18.4 GB. Run it only once that is agreed in the chat.
-# Download the notebook afterwards as: 09_spunet_outputs_stored.ipynb
-INSTALLED
 sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/check_dumps.py --experts spunet --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/pack_dumps.py --expert spunet", cwd=REPO)
-sh(f"{PY} scripts/restore_dumps.py --experts spunet --compare-with /tmp/dumps --no-write --workers 4", cwd=REPO)
-sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_dev", cwd=REPO)
-sh(f"{PY} scripts/eval_expert.py --expert spunet --role router_train", cwd=REPO)
+sh(f"{PY} scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev --reuse-stored", cwd=REPO)
+sh(f"{PY} scripts/check_dumps.py --experts cenet --roles router_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/pack_dumps.py --expert cenet", cwd=REPO)
+sh(f"{PY} scripts/restore_dumps.py --experts cenet --compare-with /tmp/dumps --no-write --workers 4", cwd=REPO)
+sh(f"{PY} scripts/eval_expert.py --expert cenet --role router_dev", cwd=REPO)
+sh(f"{PY} scripts/eval_expert.py --expert cenet --role router_train", cwd=REPO)
+```
+
+```python
+# cell 5: look at a background job. Now: no job is running (both experts are trained), so this cell does nothing.
+INSTALLED
+```
+
+```python
+# cell 6: a short task beside a background job. Now: nothing.
+INSTALLED
 ```
 
 What cells 4, 5 and 6 do now:
 
-- Cell 4 prepares the session (patched upstream code, `expert_train` on disk) and starts `scripts/train_cenet.py` as a background job. The job continues the run `cenet-v1` from its last checkpoint in the private checkpoint repo (epoch 1 was trained on 15 Nov) and uploads a checkpoint after every epoch. The cell returns after about half a minute; the job keeps running when the cell has finished and the tab is closed.
-- Cell 5 shows whether the job is running and the last lines of its log; then every finished epoch of the run, read by `scripts/run_history.py` from the run's saved state (`state.json`, uploaded with every checkpoint), with a note wherever training paused, and whether the checkpoint repo holds the same epochs as this session's disk; then the starts and ends of the job in this session.
-- The job's log covers the current session only: the `storage` folder does not survive a new session (seen on 15 Nov, PLAN §3). Nothing is lost by that: the checkpoint and the epoch records are in the checkpoint repo. Only a comment changed in cell 1 for this, so the cell in the notebook can stay as it is.
-- The run needs about 23 hours (8 h for stage 1, 4.6 h for stage 2, 10 h for stage 3; projected from 300 steps per stage on 15 Nov), and a molab session lasts at most 12. **Whenever cell 5 says `not running` before epoch 160 is done, run cell 4 again**: the job carries on from the last uploaded checkpoint. At most one epoch is lost (5 to 20 minutes).
-- Running cell 4 while the job is running starts nothing new.
-- To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name cenet --dir {PERSIST}/jobs", cwd=REPO)`.
-- Cell 6 is independent of the job and may run while it trains (both use the GPU; the job gets a little slower for those minutes). Pull first (cell 2); pulling does not disturb a running job. What it does now, step by step:
+- Both experts are trained, so no background job is running and cells 5 and 6 are empty. Replace their old contents with the two short blocks above: the old cell 6 would compute SpUNet's outputs a second time.
+- Cell 4 does for CENet what cell 6 did for SpUNet on 15 Nov, step by step:
   1. puts the scans of `router_train` and `router_dev` on the disk (10 GB);
-  2. writes the finished SpUNet model's outputs for all 3,893 scans of the two roles to `/tmp/dumps` (18.4 GB; frames that are already there are skipped), and repeats the alignment test on 10 frames per role;
-  3. `scripts/pack_dumps.py` packs them into 41 shards of up to 100 frames and uploads them to the private outputs repo, one commit per shard, then the manifest. If it is interrupted, running the cell again finishes the upload;
-  4. `scripts/restore_dumps.py --compare-with /tmp/dumps --no-write` downloads every shard again and compares it bit for bit with the files on the disk, without writing a second copy;
-  5. scores the outputs on `router_dev` and on `router_train`, now with recall, precision and the main confusion of every class.
-- Disk: with the training data of the CENet job this needs about 67 GB in `/tmp`; 70 GiB (75 GB) were tested on 13 Nov.
-- A later session gets the stored outputs back with `scripts/restore_dumps.py --experts spunet` (and `cenet` once it is stored).
+  2. `scripts/dump_cenet.py` writes the finished model's outputs (the model of epoch 160, at 64 x 2048) for all 3,893 scans of the two roles to `/tmp/dumps`: 18.4 GB of log-probabilities plus the `lost_pixel` flags. How long a scan takes at this width is not measured yet; the first progress line shows it;
+  3. the alignment test on 10 frames per role;
+  4. `scripts/pack_dumps.py` repeats the alignment test and uploads nothing if it fails. Otherwise it packs the outputs into 41 shards and uploads them to the private outputs repo (18.9 GB), one commit per shard, then the manifest. If it is interrupted, running the cell again finishes the upload;
+  5. `scripts/restore_dumps.py --compare-with /tmp/dumps --no-write` downloads every shard again and compares it bit for bit with the files on the disk;
+  6. scores the outputs on `router_dev` and on `router_train`.
+- `--reuse-stored` makes the cell safe to run again in a new session: once the outputs are in the repo, they are restored from there and nothing is computed a second time. A repeated computation could differ in the last bits; every session must work with the stored values.
+- A later session gets both experts' stored outputs with `scripts/restore_dumps.py --experts spunet cenet`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -133,6 +122,8 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - the full SpUNet run of 14-15 Nov, as a background job: `scripts/molab/job.py start --name spunet --dir {PERSIST}/jobs -- {PY} scripts/train_spunet.py` (49 epochs in 4.2 h), and `scripts/data_extent.py`.
 - the CENet check of 15 Nov: the test suite, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev --frames-per-role 10` and `scripts/check_dumps.py --experts spunet --roles router_dev` on the finished SpUNet, `scripts/train_cenet.py --time-stages 300`, `scripts/train_cenet.py --until-epoch 1`, `scripts/dump_cenet.py --run cenet-v1 --roles router_dev --frames-per-role 10`, `scripts/check_dumps.py --experts cenet --roles router_dev`.
 - cell 6 of 15 Nov, SpUNet on the dev split: `scripts/restore_data.py --roles router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_dev`, `scripts/check_dumps.py --experts spunet --roles router_dev`, `scripts/eval_expert.py --expert spunet --role router_dev` (61.2% mIoU).
+- the full CENet run of 15-16 Nov, as a background job: `scripts/molab/job.py start --name cenet --dir {PERSIST}/jobs -- {PY} scripts/train_cenet.py` in cell 4 (rerun in each new session; 160 epochs, 23.5 h over three sessions), with cell 5 showing `scripts/molab/job.py status --name cenet --dir {PERSIST}/jobs` and `scripts/run_history.py --run cenet-v1`.
+- cell 6 of 15 Nov, SpUNet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev`, `scripts/check_dumps.py --experts spunet --roles router_train router_dev`, `scripts/pack_dumps.py --expert spunet`, `scripts/restore_dumps.py --experts spunet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert spunet --role router_dev` and `--role router_train`.
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -173,9 +164,10 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `SpUNet_check.ipynb` | SpUNet checks and first epoch, 14 Nov |
 | `05_spunet_full_run.ipynb` | SpUNet epochs 2 to 50, 14-15 Nov |
 | `06_cenet_check.ipynb` | CENet checks, timing and first epoch; alignment test of the finished SpUNet, 15 Nov |
-| `07_cenet_full_run.ipynb` | CENet epochs 2 to 160 (next, cells 4 and 5) |
+| `07_cenet_full_run.ipynb` | CENet epochs 2 to 160, 15-16 Nov (saved in a later session: the history of all 160 epochs) |
 | `08_spunet_dev_scores.ipynb` | SpUNet outputs and scores on `router_dev`, 15 Nov; also the CENet history up to epoch 11 |
-| `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored (next, cell 6) |
+| `09_spunet_outputs_stored.ipynb` | SpUNet outputs for `router_train` and `router_dev` stored in the outputs repo and scored, 15 Nov |
+| `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

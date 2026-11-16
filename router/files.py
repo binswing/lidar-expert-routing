@@ -1,0 +1,70 @@
+"""The small fitted files of the router side, and the checks that tie them to the experts (docs/PLAN.md §7).
+
+    router/temperatures.json     one temperature per expert        scripts/fit_temperatures.py
+    router/feature_stats.json    mean and std of every router input scripts/fit_feature_stats.py
+
+The names are paths inside the private checkpoint repo and under results/. Each
+file records which expert checkpoints it was fitted for. A file fitted for other
+checkpoints, or for other temperatures, is never used: the readers return the reason
+instead of the content. Needs no torch.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from protocol import dumps
+
+TEMPERATURES = "router/temperatures.json"
+FEATURE_STATS = "router/feature_stats.json"
+
+
+def expert_sources(dump_root: Path) -> dict:
+    """{expert: content of <dump_root>/<expert>/source.json, or {} if there is none}."""
+    sources = {}
+    for expert in dumps.EXPERTS:
+        path = Path(dump_root) / expert / "source.json"
+        sources[expert] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return sources
+
+
+def _other_checkpoint(what: str, path: Path, expert: str, fitted_for: dict, sources: dict) -> str | None:
+    ours, theirs = sources[expert].get("checkpoint_sha256"), fitted_for.get("checkpoint_sha256")
+    if not ours or ours != theirs:
+        return (f"the {what} of {expert} in {path} was fitted for checkpoint {str(theirs)[:12]}, "
+                f"the outputs on disk come from {str(ours)[:12]}")
+    return None
+
+
+def read_temperatures(path: Path, sources: dict) -> tuple[dict | None, str | None]:
+    """({expert: T}, None) from a file of scripts/fit_temperatures.py, or (None, why it cannot be used)."""
+    fitted = json.loads(Path(path).read_text(encoding="utf-8"))
+    temperatures = {}
+    for expert in dumps.EXPERTS:
+        entry = fitted["experts"].get(expert)
+        if entry is None:
+            return None, f"{path} has no temperature for {expert}"
+        refusal = _other_checkpoint("temperature", path, expert, entry["source"], sources)
+        if refusal:
+            return None, refusal
+        temperatures[expert] = float(entry["temperature"])
+    return temperatures, None
+
+
+def read_feature_stats(path: Path, sources: dict, temperatures: dict, names: list[str]) -> tuple[dict | None, str | None]:
+    """(the content of a file of scripts/fit_feature_stats.py, None), or (None, why it cannot be used).
+
+    The statistics hold for one list of inputs, computed from the outputs of one pair
+    of checkpoints at one pair of temperatures; all three must be the ones in use.
+    """
+    stats = json.loads(Path(path).read_text(encoding="utf-8"))
+    if stats["features"] != list(names):
+        return None, f"{path} describes the inputs {stats['features']}, the code computes {list(names)}"
+    for expert in dumps.EXPERTS:
+        refusal = _other_checkpoint("input statistics", path, expert, stats["sources"].get(expert, {}), sources)
+        if refusal:
+            return None, refusal
+    if stats["temperatures"] != {expert: temperatures[expert] for expert in dumps.EXPERTS}:
+        return None, (f"{path} was computed at the temperatures {stats['temperatures']}, "
+                      f"the ones in use are {temperatures}")
+    return stats, None

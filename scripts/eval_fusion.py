@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eval import metrics  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
-from router import fusion  # noqa: E402
+from router import files, fusion  # noqa: E402
 from scripts._common import results_dir, run_masked, write_json  # noqa: E402
 
 ROLES = ("router_train", "router_dev")  # never final_eval
@@ -74,22 +74,6 @@ def outcome_counts(preds: list[np.ndarray], target: np.ndarray, bins: np.ndarray
     return table
 
 
-def read_temperatures(path: Path, sources: dict) -> tuple[dict | None, str | None]:
-    """({expert: T}, None) from a file of scripts/fit_temperatures.py, or (None, why it cannot be used)."""
-    fitted = json.loads(path.read_text(encoding="utf-8"))
-    temperatures = {}
-    for expert in EXPERTS:
-        entry = fitted["experts"].get(expert)
-        if entry is None:
-            return None, f"{path} has no temperature for {expert}"
-        ours, theirs = sources[expert].get("checkpoint_sha256"), entry["source"].get("checkpoint_sha256")
-        if not ours or ours != theirs:
-            return None, (f"the temperature of {expert} in {path} was fitted for checkpoint {str(theirs)[:12]}, "
-                          f"the outputs on disk come from {str(ours)[:12]}")
-        temperatures[expert] = float(entry["temperature"])
-    return temperatures, None
-
-
 def percent(value: float | None, width: int = 6) -> str:
     return f"{'n/a':>{width}}" if value is None else f"{100 * value:{width}.1f}"
 
@@ -119,7 +103,7 @@ def main() -> int:
         sources[expert] = json.loads(source_file.read_text(encoding="utf-8")) if source_file.exists() else {}
     temperatures, from_sample = {expert: 1.0 for expert in EXPERTS}, False
     if args.temperatures:
-        temperatures, refusal = read_temperatures(args.temperatures, sources)
+        temperatures, refusal = files.read_temperatures(args.temperatures, sources)
         if refusal:
             print("STOP: " + refusal)
             return 1

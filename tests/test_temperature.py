@@ -12,8 +12,8 @@ torch = pytest.importorskip("torch")
 import synthetic_scans as synthetic  # noqa: E402  (tests/synthetic_scans.py)
 from eval import metrics  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
-from router import temperature  # noqa: E402
-from scripts import _common, eval_fusion, fit_temperatures, hf_store  # noqa: E402
+from router import files, temperature  # noqa: E402
+from scripts import _common, fit_temperatures, hf_store  # noqa: E402
 
 C = 19
 
@@ -137,7 +137,7 @@ def test_a_sample_fit_is_marked_and_never_uploaded(world, monkeypatch, capsys):
     assert "the expert was too sure" in out and "the expert was too cautious" in out
     assert not (tmp / "results" / "router" / "temperatures.json").exists()
     # the file is what scripts/eval_fusion.py --temperatures reads
-    temperatures, refusal = eval_fusion.read_temperatures(tmp / "results" / "router" / "temperatures_sample.json", SOURCE)
+    temperatures, refusal = files.read_temperatures(tmp / "results" / "router" / "temperatures_sample.json", SOURCE)
     assert refusal is None and temperatures == {"spunet": spunet["temperature"], "cenet": cenet["temperature"]}
 
 

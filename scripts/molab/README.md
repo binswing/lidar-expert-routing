@@ -77,14 +77,14 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: fit one temperature per expert on the router-training split, then score the fusion with them (PLAN §7, §8).
-# About 25 minutes. No model is trained; it downloads 37 GB of our stored outputs and uploads one small file.
-# Download the notebook afterwards as: 12_temperatures.ipynb
+# cell 4: the current task. Now: the router's 13 inputs on the router-training split: their mean and spread (PLAN §7).
+# About 10 minutes. No model is trained; it downloads 27 GB of our stored outputs and uploads one small file.
+# Download the notebook afterwards as: 13_router_inputs.ipynb
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
-sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet", cwd=REPO)
-sh(f"{PY} scripts/fit_temperatures.py", cwd=REPO)
-sh(f"{PY} scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_features.py tests/test_temperature.py tests/test_fusion.py", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles router_train", cwd=REPO)
+sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet --roles router_train", cwd=REPO)
+sh(f"{PY} scripts/fit_feature_stats.py", cwd=REPO)
 ```
 
 ```python
@@ -100,12 +100,11 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 still holds the temperature run of 17 Nov (safe to repeat; the next task will replace it). It fits the experts' temperatures and repeats the fusion scores with them:
-  1. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB);
-  2. `scripts/restore_dumps.py` brings both experts' stored outputs for both roles back from the outputs repo (37 GB), bit for bit as stored;
-  3. `scripts/fit_temperatures.py` finds, for each expert, the one number T that makes `softmax(logp / T)` fit the labels of `router_train` best (lowest NLL), on the GPU. The NLL it prints at T = 1 must repeat the earlier `router_train` scores (0.776 for SpUNet, 0.634 for CENet). It writes `results/router/temperatures.json` and uploads it to the checkpoint repo as `router/temperatures.json`;
-  4. `scripts/eval_fusion.py --temperatures ...` scores the same six things as on 17 Nov on `router_dev`, now with each expert's distribution at its temperature. The two single-expert mIoU values must stay 61.2% and 54.6% (a temperature never changes the most likely class); their calibration numbers, the two averages and the oracle can change.
-- No model is trained. The one upload is the small temperature file.
+- Cell 4 now measures the router's inputs on `router_train`:
+  1. runs the tests of the new router code (inputs, temperatures, fusion rules); on the laptop they only run in a second environment, so this is their first run on molab;
+  2. puts the scans of `router_train` on the disk (7 GB) and brings both experts' stored outputs for it back from the outputs repo (27 GB);
+  3. `scripts/fit_feature_stats.py` computes the 13 inputs of PLAN §7 for every point of the 2,792 scans, on the GPU, with the temperatures fitted on 17 Nov (fetched from the checkpoint repo if the session is new), and prints the mean, standard deviation, smallest and largest value of each. It writes `results/router/feature_stats.json` and uploads it to the checkpoint repo as `router/feature_stats.json`. The models will see every input minus its mean, divided by its standard deviation.
+- No model is trained, and no label is read by the statistics. The one upload is the small statistics file.
 - A later session gets both experts' stored outputs for both roles with `scripts/restore_dumps.py --experts spunet cenet`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
@@ -120,6 +119,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 6 of 15 Nov, SpUNet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev`, `scripts/check_dumps.py --experts spunet --roles router_train router_dev`, `scripts/pack_dumps.py --expert spunet`, `scripts/restore_dumps.py --experts spunet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert spunet --role router_dev` and `--role router_train`.
 - cell 4 of 16 Nov, CENet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev --reuse-stored`, `scripts/check_dumps.py --experts cenet --roles router_train router_dev`, `scripts/pack_dumps.py --expert cenet`, `scripts/restore_dumps.py --experts cenet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert cenet --role router_dev` and `--role router_train` (54.6% and 55.6% mIoU).
 - cell 4 of 17 Nov, fusion without training: `scripts/restore_data.py --roles router_dev`, `scripts/restore_dumps.py --experts spunet cenet --roles router_dev`, `scripts/eval_fusion.py --role router_dev` (mean of probabilities 63.6% mIoU, oracle 71.6%).
+- cell 4 of 17 Nov, temperatures: `scripts/restore_data.py --roles router_train router_dev`, `scripts/restore_dumps.py --experts spunet cenet`, `scripts/fit_temperatures.py` (T = 2.21 and 1.94), `scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json`.
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -166,6 +166,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored, 16 Nov |
 | `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
 | `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
+| `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train` (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

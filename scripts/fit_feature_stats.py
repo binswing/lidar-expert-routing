@@ -1,0 +1,124 @@
+"""Mean and standard deviation of every router input on router_train (docs/PLAN.md §7).
+
+    python scripts/fit_feature_stats.py
+
+Computes the 13 inputs of router/features.py for every point of every router_train
+scan, from the experts' stored outputs at the fitted temperatures, and records the
+mean, standard deviation, smallest and largest value of each. Models see the inputs
+standardised with these numbers, on every split. No label is read.
+
+Writes results/router/feature_stats.json and uploads it to the private checkpoint
+repo as router/feature_stats.json. The file names the expert checkpoints and the
+temperatures it belongs to. With --frames-per-role the statistics come from a sample
+of the split: for tests only, never uploaded.
+
+Needs the scans and both experts' outputs for router_train on disk, and the
+temperatures (results/router/temperatures.json, fetched from the checkpoint repo if
+it is not there). Uses the GPU if there is one.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from protocol import dumps, splits  # noqa: E402
+from router import data, features, files  # noqa: E402
+from scripts import hf_store  # noqa: E402
+from scripts._common import results_dir, run_masked, write_json  # noqa: E402
+
+ROLE = "router_train"   # PLAN §7: the statistics are fitted here and nowhere else
+
+
+def frame_features(frame: data.Frame, temperatures: list[float], device: str) -> torch.Tensor:
+    """The (N, 13) inputs of one frame, on `device`."""
+    log_q = features.tempered([torch.from_numpy(logp).to(device) for logp in frame.logps], temperatures)
+    return features.compute(log_q, torch.from_numpy(frame.xyz).to(device), torch.from_numpy(frame.intensity).to(device),
+                            torch.from_numpy(frame.lost_pixel).to(device))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dumps", type=Path, default=Path("/tmp/dumps"), help="holds <expert>/sequences/SS/NNNNNN.npy")
+    parser.add_argument("--data-root", type=Path, default=Path("/tmp/data"), help="holds dataset/sequences/SS/...")
+    parser.add_argument("--temperatures", type=Path, metavar="FILE",
+                        help="temperatures.json of scripts/fit_temperatures.py (default: results/router/temperatures.json, "
+                             "fetched from the checkpoint repo if it is not there)")
+    parser.add_argument("--frames-per-role", type=int, metavar="N",
+                        help="use N frames spread evenly over router_train (a test; never uploaded)")
+    parser.add_argument("--no-upload", action="store_true", help="write the result locally only")
+    parser.add_argument("--workers", type=int, default=8, help="parallel readers of the per-frame files")
+    args = parser.parse_args()
+
+    frames = dumps.sample_frames(ROLE, args.frames_per_role)
+    splits.check_not_expert(frames)
+    sample = len(frames) < len(splits.frames(ROLE))
+    upload = not (args.no_upload or sample)
+    needed = [(expert, extra) for expert in dumps.EXPERTS for extra in (None, *dumps.EXTRAS[expert])]
+    missing = [f for f in frames if not all(dumps.frame_path(args.dumps, expert, *splits.parse_frame_id(f), extra=extra).exists()
+                                            for expert, extra in needed)]
+    if missing:
+        print(f"STOP: {len(missing)} of {len(frames)} frames of {ROLE} lack an expert output under {args.dumps}, "
+              f"e.g. {missing[0]}. Get them first (scripts/restore_dumps.py --experts {' '.join(dumps.EXPERTS)} "
+              f"--roles {ROLE}).")
+        return 1
+    sources = files.expert_sources(args.dumps)
+
+    temperature_file = args.temperatures or results_dir("router") / "temperatures.json"
+    if not temperature_file.exists() and args.temperatures is None:
+        hf_store.check("checkpoints", write=False)
+        hf_store.download("checkpoints", files.TEMPERATURES, results_dir("router").parent)
+        print(f"temperatures fetched from the checkpoint repo ({files.TEMPERATURES})", flush=True)
+    temperatures, refusal = files.read_temperatures(temperature_file, sources)
+    if refusal is None and json.loads(temperature_file.read_text(encoding="utf-8")).get("sample_only") and not sample:
+        refusal = f"{temperature_file} holds temperatures from a sample fit; the statistics of the whole split need the real ones"
+    if refusal:
+        print("STOP: " + refusal)
+        return 1
+    if upload:
+        found = hf_store.check("checkpoints", write=True)
+        print(f"checkpoint repo: {found['repo']} (private, writable)", flush=True)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    scale = [temperatures[expert] for expert in dumps.EXPERTS]
+    print(f"router inputs of {len(frames)} frames of {ROLE}" + (" (A SAMPLE of the split)" if sample else "")
+          + f", on {device}; temperatures: " + ", ".join(f"{e} {temperatures[e]:.4f}" for e in dumps.EXPERTS), flush=True)
+    statistics = features.Statistics(device)
+    started = time.time()
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        loaded = pool.map(lambda name: data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name)), frames)
+        for done, frame in enumerate(loaded, start=1):
+            statistics.add(frame_features(frame, scale, device))
+            if done % 500 == 0 or done == len(frames):
+                print(f"  {done}/{len(frames)} frames, {(time.time() - started) / done:.3f} s per frame", flush=True)
+
+    result = statistics.result()
+    report = {"role": ROLE, "frames": len(frames), "sample_only": sample, "features": list(features.NAMES), **result,
+              "temperatures": temperatures, "sources": sources, "voxel_m": features.VOXEL_M,
+              "seconds": round(time.time() - started, 1)}
+    path = results_dir("router") / ("feature_stats_sample.json" if sample else "feature_stats.json")
+    write_json(path, report)
+
+    print(f"\n=== router inputs on {ROLE}: {len(frames)} frames, {result['points']:,} points"
+          + (" (A SAMPLE of the split, not its statistics)" if sample else "") + " ===")
+    print(f"{'input':<20}{'mean':>12}{'std':>12}{'min':>12}{'max':>12}")
+    for index, name in enumerate(features.NAMES):
+        print(f"{name:<20}" + "".join(f"{result[key][index]:>12.4f}" for key in ("mean", "std", "min", "max")))
+    print(f"written: {path}")
+    if upload:
+        hf_store.upload("checkpoints", {files.FEATURE_STATS: path})
+        print(f"uploaded to the checkpoint repo as {files.FEATURE_STATS}")
+    else:
+        print("not uploaded" + (" (statistics of a sample are never uploaded)" if sample else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run_masked(main))

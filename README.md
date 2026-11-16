@@ -22,7 +22,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | done for both experts, `router_train` and `router_dev`: 82 shards, 37.25 GB, each expert's copy compared bit for bit on molab (15 and 16 Nov) |
 | Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | done on `router_dev`, 17 Nov: mean of probabilities **63.6% mIoU**, mean of log-probabilities 62.5%, oracle 71.6% (best single expert 61.2%; PLAN §16) |
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
-| Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | code written and tested on the laptop; not yet run on molab |
+| Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
 | Stacking, router | not started |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), and the oracle ceiling 71.6%. Nothing learned has been trained on top of the experts yet.

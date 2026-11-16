@@ -100,7 +100,7 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now measures the router's inputs on `router_train`:
+- Cell 4 still holds the run of 17 Nov that measured the router's inputs on `router_train` (safe to repeat; the next task will replace it):
   1. runs the tests of the new router code (inputs, temperatures, fusion rules); on the laptop they only run in a second environment, so this is their first run on molab;
   2. puts the scans of `router_train` on the disk (7 GB) and brings both experts' stored outputs for it back from the outputs repo (27 GB);
   3. `scripts/fit_feature_stats.py` computes the 13 inputs of PLAN §7 for every point of the 2,792 scans, on the GPU, with the temperatures fitted on 17 Nov (fetched from the checkpoint repo if the session is new), and prints the mean, standard deviation, smallest and largest value of each. It writes `results/router/feature_stats.json` and uploads it to the checkpoint repo as `router/feature_stats.json`. The models will see every input minus its mean, divided by its standard deviation.
@@ -166,7 +166,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `10_cenet_outputs_stored.ipynb` | CENet outputs for both roles written, stored and scored, 16 Nov |
 | `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
 | `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
-| `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train` (next, cell 4) |
+| `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

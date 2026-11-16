@@ -58,6 +58,8 @@ def read_feature_stats(path: Path, sources: dict, temperatures: dict, names: lis
     of checkpoints at one pair of temperatures; all three must be the ones in use.
     """
     stats = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "log_q" not in stats:
+        return None, f"{path} has no statistics of the experts' log-probabilities: run scripts/fit_feature_stats.py again"
     if stats["features"] != list(names):
         return None, f"{path} describes the inputs {stats['features']}, the code computes {list(names)}"
     for expert in dumps.EXPERTS:

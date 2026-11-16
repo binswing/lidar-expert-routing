@@ -203,6 +203,7 @@ def world(tmp_path, monkeypatch):
                               logits - np.log(np.exp(logits).sum(axis=1, keepdims=True)), extras=extras)
     uploads = []
     monkeypatch.setattr(hf_store, "check", lambda kind, write=True: {"repo": "someone/fake", "private": True})
+    monkeypatch.setattr(hf_store, "listing", lambda kind: [])                # an empty checkpoint repo
     monkeypatch.setattr(hf_store, "upload", lambda kind, sent: uploads.append((kind, {k: v.read_text() for k, v in sent.items()})))
     return tmp_path, names, uploads
 
@@ -256,6 +257,8 @@ def test_statistics_of_a_sample_are_marked_and_never_uploaded(world, monkeypatch
     assert report["std"] == pytest.approx(expected["std"].tolist(), abs=1e-6)
     assert all(low <= mean <= high for low, mean, high in zip(report["min"], report["mean"], report["max"]))
     assert uploads == [] and "statistics of a sample are never uploaded" in out and "A SAMPLE of the split" in out
+    assert len(report["log_q"]["mean"]) == len(report["log_q"]["std"]) == 38 and report["log_q"]["points"] == report["points"]
+    assert all(value < 0 for value in report["log_q"]["mean"]) and "ln q of spunet, over its 19 classes" in out
     assert all(name in out for name in NAMES) and out.isascii()
     # the file is what the models will read, and it is tied to checkpoints and temperatures
     path = tmp / "results" / "router" / "feature_stats_sample.json"
@@ -309,3 +312,35 @@ def test_what_does_not_belong_together_is_refused(world, monkeypatch, capsys):
     assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp / "c.json")) == 1
     assert "1 of 3 frames of router_train lack an expert output" in capsys.readouterr().out
     assert uploads == [] and not (tmp / "results" / "router").exists()
+
+
+def test_statistics_in_the_repo_are_reused_and_old_ones_replaced(world, monkeypatch, capsys):
+    tmp, names, uploads = world
+    monkeypatch.setattr(splits, "frames", lambda role: tuple(names))
+    temperatures = temperatures_file(tmp / "t.json")
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures) == 0
+    stored = uploads[0][1]["router/feature_stats.json"]
+    in_repo = {"router/feature_stats.json": stored}
+    capsys.readouterr()
+
+    def download(kind, name, local_dir):
+        target = local_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(in_repo[name])
+        return target
+
+    monkeypatch.setattr(hf_store, "listing", lambda kind: sorted(in_repo))
+    monkeypatch.setattr(hf_store, "download", download)
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures) == 0
+    assert "already holds these statistics" in capsys.readouterr().out and len(uploads) == 1
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures, "--force") == 0
+    assert len(uploads) == 2 and "already holds" not in capsys.readouterr().out
+
+    # a file from before the log-probabilities were added (as uploaded on 17 Nov) is computed anew
+    old = json.loads(stored)
+    del old["log_q"]
+    in_repo["router/feature_stats.json"] = json.dumps(old)
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures) == 0
+    out = capsys.readouterr().out
+    assert "cannot be used" in out and "run scripts/fit_feature_stats.py again" in out and len(uploads) == 3
+    assert "log_q" in json.loads(uploads[2][1]["router/feature_stats.json"])

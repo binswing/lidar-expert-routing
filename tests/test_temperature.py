@@ -114,6 +114,7 @@ def world(tmp_path, monkeypatch):
             dumps.write_frame(tmp_path / "dumps", expert, sequence, frame, np.log(prob))
     uploads = []
     monkeypatch.setattr(hf_store, "check", lambda kind, write=True: {"repo": "someone/fake", "private": True})
+    monkeypatch.setattr(hf_store, "listing", lambda kind: [])                # an empty checkpoint repo
     monkeypatch.setattr(hf_store, "upload", lambda kind, files: uploads.append((kind, {k: v.read_text() for k, v in files.items()})))
     return tmp_path, names, uploads
 
@@ -167,3 +168,27 @@ def test_missing_or_untrained_outputs_are_refused(world, monkeypatch, capsys):
     assert run(monkeypatch, *args(tmp), "--frames-per-role", 3) == 1
     assert "untrained weights" in capsys.readouterr().out
     assert uploads == [] and not (tmp / "results" / "router").exists()
+
+
+def test_temperatures_in_the_repo_are_reused_not_fitted_again(world, monkeypatch, capsys):
+    """A notebook that restarts runs the cell again; the two numbers everything depends on must stay as they are."""
+    tmp, names, uploads = world
+    monkeypatch.setattr(splits, "frames", lambda role: tuple(names))
+    assert run(monkeypatch, *args(tmp)) == 0
+    stored = uploads[0][1]["router/temperatures.json"]
+    capsys.readouterr()
+
+    def download(kind, name, local_dir):
+        target = local_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(stored)
+        return target
+
+    monkeypatch.setattr(hf_store, "listing", lambda kind: ["router/temperatures.json"])
+    monkeypatch.setattr(hf_store, "download", download)
+    monkeypatch.setattr(fit_temperatures.temperature, "fit", lambda *a, **k: pytest.fail("fitted again"))
+    (tmp / "results" / "router" / "temperatures.json").unlink()                # a new session: an empty disk
+    assert run(monkeypatch, *args(tmp)) == 0
+    out = capsys.readouterr().out
+    assert "already holds the temperatures of these checkpoints; nothing was fitted" in out and len(uploads) == 1
+    assert (tmp / "results" / "router" / "temperatures.json").read_text() == stored

@@ -77,14 +77,16 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the router's 13 inputs on the router-training split: their mean and spread (PLAN §7).
-# About 10 minutes. No model is trained; it downloads 27 GB of our stored outputs and uploads one small file.
-# Download the notebook afterwards as: 13_router_inputs.ipynb
+# cell 4: the current task. Now: the two stacking baselines, one seed each: train on the router-training split, score on dev (PLAN §6 Gate 1, §8).
+# About 1 hour in total, not measured yet. Each training stops by itself if it would need more than 45 minutes.
+# Run it only once that is agreed in the chat. Download the notebook afterwards as: 14_stacking_seed0.ipynb
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_features.py tests/test_temperature.py tests/test_fusion.py", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles router_train", cwd=REPO)
-sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet --roles router_train", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_stacking.py tests/test_features.py tests/test_temperature.py", cwd=REPO)
+sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
+sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet", cwd=REPO)
 sh(f"{PY} scripts/fit_feature_stats.py", cwd=REPO)
+sh(f"{PY} scripts/train_stacking.py --method stacking", cwd=REPO)
+sh(f"{PY} scripts/train_stacking.py --method stacking_residual", cwd=REPO)
 ```
 
 ```python
@@ -100,11 +102,13 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 still holds the run of 17 Nov that measured the router's inputs on `router_train` (safe to repeat; the next task will replace it):
-  1. runs the tests of the new router code (inputs, temperatures, fusion rules); on the laptop they only run in a second environment, so this is their first run on molab;
-  2. puts the scans of `router_train` on the disk (7 GB) and brings both experts' stored outputs for it back from the outputs repo (27 GB);
-  3. `scripts/fit_feature_stats.py` computes the 13 inputs of PLAN §7 for every point of the 2,792 scans, on the GPU, with the temperatures fitted on 17 Nov (fetched from the checkpoint repo if the session is new), and prints the mean, standard deviation, smallest and largest value of each. It writes `results/router/feature_stats.json` and uploads it to the checkpoint repo as `router/feature_stats.json`. The models will see every input minus its mean, divided by its standard deviation.
-- No model is trained, and no label is read by the statistics. The one upload is the small statistics file.
+- Cell 4 now trains and scores the two stacking baselines with seed 0:
+  1. runs the tests of the new training code on molab (on the laptop they only run in a second environment);
+  2. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brings both experts' stored outputs for both roles back from the outputs repo (37 GB);
+  3. `scripts/fit_feature_stats.py` computes the input statistics once more, now also for the experts' 38 log-probabilities, which the stacking models read too (about 1 minute; it replaces the file of 17 Nov in the checkpoint repo). From then on the script reuses the stored file;
+  4. `scripts/train_stacking.py --method stacking` trains baseline 6 for 20 passes over `router_train` and then scores it on all of `router_dev`. After 30 steps it prints how long the whole training will take and stops if that is more than 45 minutes; in that case nothing is saved and we agree on the longer run first;
+  5. the same for `--method stacking_residual`, baseline 6b.
+- Each finished run is uploaded to the checkpoint repo under `router/runs/<method>-seed0/` (the model, its report, and the confusion matrix of every dev scan). If the notebook restarts and the cell runs again, a finished run is reported from the repo and not trained again.
 - A later session gets both experts' stored outputs for both roles with `scripts/restore_dumps.py --experts spunet cenet`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
@@ -120,6 +124,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 4 of 16 Nov, CENet's outputs stored: `scripts/restore_data.py --roles router_train router_dev`, `scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev --reuse-stored`, `scripts/check_dumps.py --experts cenet --roles router_train router_dev`, `scripts/pack_dumps.py --expert cenet`, `scripts/restore_dumps.py --experts cenet --compare-with /tmp/dumps --no-write --workers 4`, `scripts/eval_expert.py --expert cenet --role router_dev` and `--role router_train` (54.6% and 55.6% mIoU).
 - cell 4 of 17 Nov, fusion without training: `scripts/restore_data.py --roles router_dev`, `scripts/restore_dumps.py --experts spunet cenet --roles router_dev`, `scripts/eval_fusion.py --role router_dev` (mean of probabilities 63.6% mIoU, oracle 71.6%).
 - cell 4 of 17 Nov, temperatures: `scripts/restore_data.py --roles router_train router_dev`, `scripts/restore_dumps.py --experts spunet cenet`, `scripts/fit_temperatures.py` (T = 2.21 and 1.94), `scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json`.
+- cell 4 of 17 Nov, router inputs: the router tests, `scripts/restore_data.py --roles router_train`, `scripts/restore_dumps.py --experts spunet cenet --roles router_train`, `scripts/fit_feature_stats.py`.
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -167,6 +172,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `11_fusion_without_training.ipynb` | both averages and the oracle on `router_dev`, 17 Nov |
 | `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
 | `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
+| `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev` (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

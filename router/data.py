@@ -5,6 +5,8 @@ with one row per point in the order of the .bin file. Needs no torch.
 """
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,3 +45,23 @@ def load_frame(dump_root: Path, data_root: Path, sequence: int, frame: int) -> F
         raise dumps.DumpError(f"{splits.frame_id(sequence, frame)}: the scan has {len(points)} points, but labels, "
                               f"expert outputs and lost_pixel have {counts} rows")
     return Frame(sequence, frame, points[:, :3], points[:, 3], target, logps, lost_pixel.astype(bool))
+
+
+def read_ahead(names: list[str], load, workers: int = 8, ahead: int = 16):
+    """Yield load(name) for every name, in order, reading up to `ahead` items in advance with `workers` threads.
+
+    Reading files releases Python's lock, so threads read in parallel. At most `ahead`
+    loaded items wait in memory, however slowly they are consumed.
+    """
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        waiting, rest = deque(), iter(names)
+        for name in rest:
+            waiting.append(pool.submit(load, name))
+            if len(waiting) >= max(1, ahead):
+                break
+        while waiting:
+            item = waiting.popleft().result()
+            following = next(rest, None)
+            if following is not None:
+                waiting.append(pool.submit(load, following))
+            yield item

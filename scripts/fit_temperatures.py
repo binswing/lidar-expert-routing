@@ -12,6 +12,10 @@ The most likely class of a point never changes, so no IoU changes.
 Writes results/router/temperatures.json and uploads it to the private checkpoint
 repo as router/temperatures.json, where later sessions find it. With
 --frames-per-role the fit uses a sample of the split: for tests only, never uploaded.
+
+Safe to repeat: if the checkpoint repo already holds temperatures for these expert
+checkpoints, they are fetched and nothing is fitted (--force fits again). Everything
+trained later depends on these two numbers, so they must not change by accident.
 Needs the scans' labels and both experts' outputs on disk; uses the GPU if there is one.
 """
 from __future__ import annotations
@@ -30,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eval import metrics  # noqa: E402
 from protocol import compact, dumps, splits  # noqa: E402
-from router import temperature  # noqa: E402
+from router import files, temperature  # noqa: E402
 from scripts import hf_store  # noqa: E402
 from scripts._common import results_dir, run_masked, write_json  # noqa: E402
 
@@ -67,6 +71,7 @@ def main() -> int:
     parser.add_argument("--frames-per-role", type=int, metavar="N",
                         help="fit on N frames spread evenly over router_train (a test, not the fit; never uploaded)")
     parser.add_argument("--no-upload", action="store_true", help="write the result locally only")
+    parser.add_argument("--force", action="store_true", help="fit again even if the checkpoint repo holds temperatures")
     parser.add_argument("--workers", type=int, default=8, help="parallel readers of the per-frame files")
     args = parser.parse_args()
 
@@ -90,6 +95,14 @@ def main() -> int:
     if upload:
         found = hf_store.check("checkpoints", write=True)
         print(f"checkpoint repo: {found['repo']} (private, writable)", flush=True)
+        if IN_REPO in set(hf_store.listing("checkpoints")) and not args.force:
+            stored_file = hf_store.download("checkpoints", IN_REPO, results_dir("router").parent)
+            stored, refusal = files.read_temperatures(stored_file, sources)
+            if refusal is None and not json.loads(stored_file.read_text(encoding="utf-8")).get("sample_only"):
+                print(f"\n=== the checkpoint repo already holds the temperatures of these checkpoints; nothing was fitted ===")
+                print(", ".join(f"{expert}: T = {stored[expert]:.4f}" for expert in dumps.EXPERTS)
+                      + f" (fetched to {stored_file}; --force fits again)")
+                return 0
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"fitting on {len(frames)} frames of {ROLE}" + (" (A SAMPLE of the split)" if sample else "")

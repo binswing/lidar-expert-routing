@@ -14,6 +14,9 @@ the distribution of expert k at its temperature:
 Logarithms are natural. Nothing here looks at a label. Before a model sees the
 inputs they are standardised with the mean and standard deviation of router_train
 (scripts/fit_feature_stats.py).
+
+The stacking baselines also read the 38 values ln q_k(c) themselves (`log_q_table`).
+They are standardised the same way, each with its own mean and standard deviation.
 """
 from __future__ import annotations
 
@@ -79,11 +82,16 @@ def compute(log_q: list[torch.Tensor], xyz: torch.Tensor, intensity: torch.Tenso
     return torch.stack(columns, dim=1)
 
 
-class Statistics:
-    """Mean, standard deviation, smallest and largest value of every input over many scans, summed in float64."""
+def log_q_table(log_q: list[torch.Tensor]) -> torch.Tensor:
+    """(N, K * C): ln q_k(c), expert after expert in the order of dumps.EXPERTS, classes in train-id order."""
+    return torch.cat(log_q, dim=1)
 
-    def __init__(self, device: str | torch.device = "cpu"):
-        size = len(NAMES)
+
+class Statistics:
+    """Mean, standard deviation, smallest and largest value of every column over many scans, summed in float64."""
+
+    def __init__(self, size: int = len(NAMES), device: str | torch.device = "cpu"):
+        self.size = size
         self.points = 0
         self.total = torch.zeros(size, dtype=torch.float64, device=device)
         self.squares = torch.zeros(size, dtype=torch.float64, device=device)
@@ -91,8 +99,8 @@ class Statistics:
         self.high = torch.full((size,), float("-inf"), dtype=torch.float64, device=device)
 
     def add(self, features: torch.Tensor) -> None:
-        if features.ndim != 2 or features.shape[1] != len(NAMES):
-            raise ValueError(f"expected (N, {len(NAMES)}) inputs, got {tuple(features.shape)}")
+        if features.ndim != 2 or features.shape[1] != self.size:
+            raise ValueError(f"expected (N, {self.size}) inputs, got {tuple(features.shape)}")
         if not torch.isfinite(features).all():
             raise ValueError("an input is NaN or infinite")
         values = features.to(torch.float64)
@@ -103,7 +111,7 @@ class Statistics:
         self.high = torch.maximum(self.high, values.max(dim=0).values)
 
     def result(self) -> dict:
-        """Plain lists in the order of NAMES. The standard deviation is the one of all points (divided by N)."""
+        """Plain lists, one entry per column. The standard deviation is the one of all points (divided by N)."""
         if not self.points:
             raise ValueError("no point was added")
         mean = self.total / self.points

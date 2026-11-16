@@ -23,7 +23,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | done on `router_dev`, 17 Nov: mean of probabilities **63.6% mIoU**, mean of log-probabilities 62.5%, oracle 71.6% (best single expert 61.2%; PLAN §16) |
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
 | Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
-| Stacking, router | not started |
+| Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | code written and tested on the laptop with made-up scans; not yet run on molab |
+| Router | not started |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), and the oracle ceiling 71.6%. Nothing learned has been trained on top of the experts yet.
 
@@ -139,6 +140,7 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 | [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config, transforms and training loop | `experts/pointcept.patch` (imports, split names); every other difference is in `experts/spunet.py` |
 | [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses, data loading and training loop; the neighbour search of its KNN post-processing is re-implemented for the soft KNN | `experts/cenet.patch` (validation off, resume, old names); every other difference is in `experts/cenet.py` |
 | [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
+| Lovász-Softmax loss (Berman, Triki and Blaschko, CVPR 2018, [arXiv:1705.08790](https://arxiv.org/abs/1705.08790)) | paper; no code copied | the loss definition | written from the paper in `router/losses.py` and tested against its set definition |
 
 Everything else (protocol, data pipeline, metrics, router, baselines) is our own code.
 
@@ -176,11 +178,12 @@ The remaining steps are added as they are built: pack the data, train the two ex
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
                                         check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py,
-                                        eval_fusion.py, fit_temperatures.py, fit_feature_stats.py
+                                        eval_fusion.py, fit_temperatures.py, fit_feature_stats.py, train_stacking.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);
-                                        to come: learned baselines, router, losses, training
+                                        losses.py (L_seg), models.py (the stacking baselines), training.py (the loop);
+                                        to come: the router and its two extra losses
     eval/                               metrics
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

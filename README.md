@@ -23,10 +23,10 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | done on `router_dev`, 17 Nov: mean of probabilities **63.6% mIoU**, mean of log-probabilities 62.5%, oracle 71.6% (best single expert 61.2%; PLAN §16) |
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
 | Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
-| Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | one seed trained and scored on molab, 17 Nov: both reach 54.9% mIoU on `router_dev`, below the best single expert (61.2%); both never predict bicyclist, a class `router_train` does not contain (PLAN §16). Seeds 1 and 2 not run yet |
+| Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | three seeds each trained and scored on molab, 17 Nov. mIoU on `router_dev`: baseline 6 mean 55.1% (range over seeds 0.3), baseline 6b mean 54.9% (range 0.1), both below the best single expert (61.2%); no run ever predicts bicyclist, a class `router_train` does not contain (PLAN §16) |
 | Router | not started |
 
-Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 54.9% each (one seed), and the oracle ceiling 71.6%. The router itself is not written yet.
+Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router itself is not written yet.
 
 ## Data protocol
 
@@ -103,7 +103,7 @@ All use the same two experts and the same splits. Learned baselines train on `ro
 4. Class-wise static weights.
 5. Global learned weights.
 6. **Stacking MLP (the key control):** sees both experts' log-probabilities plus every router input, has more capacity than the router, and uses the same loss, optimizer, epochs and seeds.
-   - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, meant to keep the two classes that `router_train` lacks. With seed 0 it did not: like plain stacking it never predicts bicyclist (PLAN §16, 17 Nov).
+   - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, meant to keep the two classes that `router_train` lacks. It did not, with any of the three seeds: like plain stacking it never predicts bicyclist (PLAN §16, 17 Nov).
 7. AMVNet-style refinement (simplified).
 8. Calibration baselines: global temperature scaling and depth-aware scaling (DeptS).
 

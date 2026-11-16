@@ -102,12 +102,12 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now trains the two stacking baselines with seeds 1 and 2, exactly as seed 0 was trained on 17 Nov:
-  1. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brings both experts' stored outputs back from the outputs repo (37 GB); in a session that still has them, both steps skip;
-  2. four calls of `scripts/train_stacking.py`. Each takes the temperatures and the input statistics from the checkpoint repo, trains for 20 passes over `router_train` (9.6 minutes with seed 0), scores the model on all of `router_dev`, and uploads the run to `router/runs/<method>-seed<N>/`.
+- Cell 4 still holds the stacking runs with seeds 1 and 2 of 17 Nov. Running it again trains nothing: all four runs are in the checkpoint repo and are reported from there. What it did:
+  1. put the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brought both experts' stored outputs back from the outputs repo (37 GB); in a session that still has them, both steps skip;
+  2. four calls of `scripts/train_stacking.py`. Each took the temperatures and the input statistics from the checkpoint repo, trained for 20 passes over `router_train` (about 9 minutes), scored the model on all of `router_dev`, and uploaded the run to `router/runs/<method>-seed<N>/`.
 - A seed changes the initial weights and the order of the scans, nothing else.
-- If the notebook restarts and the cell runs again, finished runs are reported from the checkpoint repo and not trained again.
-- It can be run any time before Gate 2 (Sun 29 Nov); the router code does not wait for it.
+- Result over seeds 0, 1, 2 on `router_dev`: plain stacking 54.9, 55.2, 55.1% mIoU; residual stacking 54.9, 54.8, 54.9%.
+- No molab task is waiting. The next one comes with the router code.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -172,7 +172,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `12_temperatures.ipynb` | the two temperatures fitted on `router_train`; fusion scores on `router_dev` with them, 17 Nov |
 | `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
 | `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
-| `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2 (next, cell 4) |
+| `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

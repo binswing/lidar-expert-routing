@@ -1,6 +1,7 @@
 """Fusion of the two experts without any training, on a router-side split (docs/PLAN.md §6 Gate 1, §8, §9).
 
     python scripts/eval_fusion.py --role router_dev
+    python scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json
 
 Scores, from the experts' stored outputs and with the code in eval/metrics.py:
 
@@ -15,9 +16,14 @@ methods. The script also counts where each expert is right, per range bin, and
 prints the two numbers of Gate 1 that need no training: oracle minus the best
 single expert, and the better average minus the best single expert.
 
-The experts' outputs are used as stored (no temperature). Only router_train and
-router_dev can be scored here (PLAN §4 rule 6). Needs no GPU.
-Writes results/eval/fusion_<role>.json.
+Without --temperatures the experts' outputs are used as stored (T = 1). With it,
+expert k's distribution is softmax(logp_k / T_k) everywhere, with the T_k written by
+scripts/fit_temperatures.py (PLAN §7); the file must belong to the same checkpoints
+as the outputs. A temperature changes no expert's most likely class, so the two
+single-expert mIoU values stay the same; the averages and the oracle can change.
+
+Only router_train and router_dev can be scored here (PLAN §4 rule 6). Needs no GPU.
+Writes results/eval/fusion_<role>.json, or fusion_<role>_temperatures.json.
 """
 from __future__ import annotations
 
@@ -68,6 +74,22 @@ def outcome_counts(preds: list[np.ndarray], target: np.ndarray, bins: np.ndarray
     return table
 
 
+def read_temperatures(path: Path, sources: dict) -> tuple[dict | None, str | None]:
+    """({expert: T}, None) from a file of scripts/fit_temperatures.py, or (None, why it cannot be used)."""
+    fitted = json.loads(path.read_text(encoding="utf-8"))
+    temperatures = {}
+    for expert in EXPERTS:
+        entry = fitted["experts"].get(expert)
+        if entry is None:
+            return None, f"{path} has no temperature for {expert}"
+        ours, theirs = sources[expert].get("checkpoint_sha256"), entry["source"].get("checkpoint_sha256")
+        if not ours or ours != theirs:
+            return None, (f"the temperature of {expert} in {path} was fitted for checkpoint {str(theirs)[:12]}, "
+                          f"the outputs on disk come from {str(ours)[:12]}")
+        temperatures[expert] = float(entry["temperature"])
+    return temperatures, None
+
+
 def percent(value: float | None, width: int = 6) -> str:
     return f"{'n/a':>{width}}" if value is None else f"{100 * value:{width}.1f}"
 
@@ -79,6 +101,8 @@ def main() -> int:
     parser.add_argument("--data-root", type=Path, default=Path("/tmp/data"), help="holds dataset/sequences/SS/...")
     parser.add_argument("--frames-per-role", type=int, metavar="N",
                         help="score only N frames spread evenly over the role (a sample, not the split's result)")
+    parser.add_argument("--temperatures", type=Path, metavar="FILE",
+                        help="temperatures.json of scripts/fit_temperatures.py; without it every T is 1")
     args = parser.parse_args()
 
     frames = dumps.sample_frames(args.role, args.frames_per_role)
@@ -93,6 +117,14 @@ def main() -> int:
             return 1
         source_file = args.dumps / expert / "source.json"
         sources[expert] = json.loads(source_file.read_text(encoding="utf-8")) if source_file.exists() else {}
+    temperatures, from_sample = {expert: 1.0 for expert in EXPERTS}, False
+    if args.temperatures:
+        temperatures, refusal = read_temperatures(args.temperatures, sources)
+        if refusal:
+            print("STOP: " + refusal)
+            return 1
+        from_sample = bool(json.loads(args.temperatures.read_text(encoding="utf-8")).get("sample_only"))
+    scale = [temperatures[expert] for expert in EXPERTS]
 
     cfg = metrics.load_config()
     edges, n_bins = cfg["range_bins"], len(cfg["range_bins"]) - 1
@@ -103,11 +135,11 @@ def main() -> int:
     for done, name in enumerate(frames, start=1):
         sequence, frame = splits.parse_frame_id(name)
         target, xyz, logps = frame_inputs(args.dumps, args.data_root, sequence, frame)
-        probs = [fusion.probabilities(logp) for logp in logps]
+        probs = [fusion.probabilities(logp, t) for logp, t in zip(logps, scale)]
         for expert, prob in zip(EXPERTS, probs):
             evaluators[expert].add(target, xyz, prob=prob, group=sequence)
-        evaluators["mean_prob"].add(target, xyz, prob=fusion.mean_of_probabilities(logps), group=sequence)
-        evaluators["mean_logprob"].add(target, xyz, prob=fusion.mean_of_log_probabilities(logps), group=sequence)
+        evaluators["mean_prob"].add(target, xyz, prob=fusion.mean_of_probabilities(logps, scale), group=sequence)
+        evaluators["mean_logprob"].add(target, xyz, prob=fusion.mean_of_log_probabilities(logps, scale), group=sequence)
         stacked = np.stack(probs)
         evaluators["oracle"].add(target, xyz, pred=metrics.oracle_prediction(stacked, target), group=sequence)
         evaluators["either_right"].add(target, xyz, pred=metrics.either_right_prediction(stacked, target), group=sequence)
@@ -124,10 +156,12 @@ def main() -> int:
                if oracle_miou > best_miou else None for name in AVERAGES}}
     sample = args.frames_per_role is not None and len(frames) < len(splits.frames(args.role))
     report = {"role": args.role, "sample_only": sample, "frames": len(frames), "sources": sources,
-              "temperatures": {expert: 1.0 for expert in EXPERTS}, "seconds": round(time.time() - started, 1),
+              "temperatures": temperatures, "temperatures_file": str(args.temperatures) if args.temperatures else None,
+              "temperatures_from_a_sample_fit": from_sample, "seconds": round(time.time() - started, 1),
               "methods": results, "gate1": gate,
               "outcomes": {"columns": [*OUTCOMES, "predictions differ"], "per_range_bin": outcomes.tolist()}}
-    write_json(results_dir("eval") / (f"fusion_{args.role}" + ("_sample" if sample else "") + ".json"), report)
+    write_json(results_dir("eval") / (f"fusion_{args.role}" + ("_temperatures" if args.temperatures else "")
+                                      + ("_sample" if sample else "") + ".json"), report)
 
     points = results[EXPERTS[0]]["points"]
     print(f"\n=== fusion without training on {args.role}: {len(frames)} frames, {points:,} scored points"
@@ -137,6 +171,9 @@ def main() -> int:
                         "UNTRAINED weights" if sources[expert].get("untrained") else
                         f"checkpoint {str(sources[expert].get('checkpoint_sha256'))[:12]}, epoch {sources[expert].get('epoch')}")
         for expert in EXPERTS))
+    print("temperatures: " + ", ".join(f"{expert} {temperatures[expert]:.4f}" for expert in EXPERTS)
+          + (" (every T = 1: the outputs as stored)" if not args.temperatures else
+             " (from a SAMPLE fit, not the fitted ones)" if from_sample else " (fitted on router_train)"))
     labels = {**{expert: expert for expert in EXPERTS}, **AVERAGES, **CEILINGS}
     print(f"{'':<33}{'mIoU':>6}{'mIoU-17':>9}{'accuracy':>10}{'mIoU 30 m+':>12}{'ECE':>8}{'NLL':>8}{'Brier':>8}")
     for name in methods:

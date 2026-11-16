@@ -63,6 +63,30 @@ def test_the_averages_can_disagree():
     assert fusion.mean_of_log_probabilities([first, second]).argmax(axis=1).tolist() == [1]    # 0.212 against 0.245
 
 
+def test_a_temperature_flattens_or_sharpens_and_keeps_the_most_likely_class():
+    rng = np.random.default_rng(2)
+    logits = rng.normal(0, 3, (300, 19))
+    logp = logits - np.log(np.exp(logits).sum(axis=1, keepdims=True))
+    as_stored, flat, sharp = (fusion.probabilities(logp, t) for t in (1.0, 2.5, 0.4))
+    manual = np.exp(logp / 2.5)
+    assert np.allclose(flat, manual / manual.sum(axis=1, keepdims=True))
+    for other in (flat, sharp):
+        assert np.array_equal(other.argmax(axis=1), as_stored.argmax(axis=1)) and np.allclose(other.sum(axis=1), 1)
+    assert (flat.max(axis=1) < as_stored.max(axis=1)).all() and (sharp.max(axis=1) > as_stored.max(axis=1)).all()
+    pair = [logp, logp[::-1]]
+    assert np.allclose(fusion.mean_of_probabilities(pair, [1.0, 1.0]), fusion.mean_of_probabilities(pair))
+    assert np.allclose(fusion.mean_of_log_probabilities(pair, [1.0, 1.0]), fusion.mean_of_log_probabilities(pair))
+    assert np.allclose(fusion.mean_of_probabilities(pair, [2.5, 0.4]),
+                       (fusion.probabilities(pair[0], 2.5) + fusion.probabilities(pair[1], 0.4)) / 2)
+    geometric = np.sqrt(fusion.probabilities(pair[0], 2.5) * fusion.probabilities(pair[1], 0.4))
+    assert np.allclose(fusion.mean_of_log_probabilities(pair, [2.5, 0.4]), geometric / geometric.sum(axis=1, keepdims=True))
+    for bad in (0.0, -1.0, float("nan")):
+        with pytest.raises(ValueError, match="positive"):
+            fusion.probabilities(logp, bad)
+    with pytest.raises(ValueError, match="temperatures for 2 experts"):
+        fusion.mean_of_probabilities(pair, [1.0])
+
+
 # ---------------------------------------------------------------------------- the script
 
 def run(monkeypatch, *argv) -> int:
@@ -166,3 +190,58 @@ def test_outputs_of_different_lengths_are_refused(world, monkeypatch, capsys):
     np.save(path, np.load(path)[:-1])
     assert run(monkeypatch, *args(tmp)) == 1
     assert "06/000550" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------- the script with temperatures
+
+SHA = {"spunet": "ab" * 32, "cenet": "cd" * 32}
+
+
+def temperatures_file(tmp, spunet: float, cenet: float, **changes):
+    """A file like the one scripts/fit_temperatures.py writes."""
+    experts = {name: {"temperature": value, "nll_before": 1.0, "nll_after": 0.9, "points": 10, "evaluations": 5,
+                      "source": {"untrained": False, "checkpoint_sha256": SHA[name], "epoch": 1}}
+               for name, value in (("spunet", spunet), ("cenet", cenet))}
+    experts.update(changes.pop("experts", {}))
+    path = tmp / "temperatures.json"
+    path.write_text(json.dumps({"role": "router_train", "frames": 2792, "sample_only": False, "experts": experts, **changes}))
+    return path
+
+
+def test_temperatures_change_the_averages_but_no_single_expert(world, monkeypatch, capsys):
+    tmp, target = world
+    for expert, sha in SHA.items():
+        assert dumps.claim(tmp / "dumps", expert, {"untrained": False, "checkpoint_sha256": sha, "epoch": 1}) is None
+    assert run(monkeypatch, *args(tmp)) == 0
+    plain = json.loads((tmp / "results" / "eval" / "fusion_router_dev_sample.json").read_text())
+    capsys.readouterr()
+
+    # spunet made much less sure: on vegetation its wrong "building" no longer outweighs cenet's "vegetation"
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp, spunet=5.0, cenet=1.0)) == 0
+    out = capsys.readouterr().out
+    scaled = json.loads((tmp / "results" / "eval" / "fusion_router_dev_temperatures_sample.json").read_text())
+    assert scaled["temperatures"] == {"spunet": 5.0, "cenet": 1.0} and scaled["temperatures_from_a_sample_fit"] is False
+    assert "temperatures: spunet 5.0000, cenet 1.0000 (fitted on router_train)" in out
+    for expert in ("spunet", "cenet"):                                     # the most likely class never changes
+        assert scaled["methods"][expert]["iou"] == plain["methods"][expert]["iou"]
+        assert scaled["methods"][expert]["accuracy"] == plain["methods"][expert]["accuracy"]
+    assert scaled["methods"]["spunet"]["nll"] != pytest.approx(plain["methods"]["spunet"]["nll"], rel=0.05)
+    assert scaled["methods"]["cenet"]["nll"] == pytest.approx(plain["methods"]["cenet"]["nll"])
+    assert plain["methods"]["mean_prob"]["miou"] < 1.0 and scaled["methods"]["mean_prob"]["miou"] == 1.0
+    assert json.loads((tmp / "results" / "eval" / "fusion_router_dev_sample.json").read_text()) == plain   # kept apart
+
+
+def test_temperatures_of_another_checkpoint_are_refused(world, monkeypatch, capsys):
+    tmp, _ = world
+    path = temperatures_file(tmp, spunet=1.2, cenet=0.9)
+    assert run(monkeypatch, *args(tmp), "--temperatures", path) == 1         # the outputs name no checkpoint at all
+    assert "was fitted for checkpoint abababababab" in capsys.readouterr().out
+    for expert, sha in SHA.items():
+        assert dumps.claim(tmp / "dumps", expert, {"untrained": False, "checkpoint_sha256": sha, "epoch": 1}) is None
+    other = {"cenet": {"temperature": 0.9, "source": {"checkpoint_sha256": "ef" * 32}}}
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp, 1.2, 0.9, experts=other)) == 1
+    out = capsys.readouterr().out
+    assert "the temperature of cenet" in out and "efefefefefef" in out and "cdcdcdcdcdcd" in out
+    assert not (tmp / "results" / "eval").exists()
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp, 1.2, 0.9, sample_only=True)) == 0
+    assert "(from a SAMPLE fit, not the fitted ones)" in capsys.readouterr().out

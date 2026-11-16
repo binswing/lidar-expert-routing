@@ -21,7 +21,8 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Trained experts | SpUNet: 50 of 50 epochs (4.3 h on molab, finished 15 Nov); **61.2% mIoU on `router_dev`**, 60.1% on `router_train`. CENet: 160 of 160 epochs (23.5 h over three sessions, finished 16 Nov); **54.6% mIoU on `router_dev`**, 55.6% on `router_train` (all numbers in PLAN §16) |
 | Expert outputs in the private outputs repo (`scripts/pack_dumps.py`, `restore_dumps.py`) | done for both experts, `router_train` and `router_dev`: 82 shards, 37.25 GB, each expert's copy compared bit for bit on molab (15 and 16 Nov) |
 | Fusion without training: mean of probabilities, mean of log-probabilities, oracle (`scripts/eval_fusion.py`) | done on `router_dev`, 17 Nov: mean of probabilities **63.6% mIoU**, mean of log-probabilities 62.5%, oracle 71.6% (best single expert 61.2%; PLAN §16) |
-| Router, baselines, results | not started |
+| Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | code written and tested on the laptop; not yet run on molab |
+| Router inputs, stacking, router | not started |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6%, and the oracle ceiling 71.6%. Nothing learned has been trained on top of the experts yet.
 
@@ -174,9 +175,10 @@ The remaining steps are added as they are built: pack the data, train the two ex
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
                                         check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py,
-                                        eval_fusion.py
+                                        eval_fusion.py, fit_temperatures.py
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
-    router/                             fusion.py (the two averages); to come: router, learned baselines, losses, training
+    router/                             fusion.py (the two averages), temperature.py (T per expert); to come: router inputs,
+                                        learned baselines, router, losses, training
     eval/                               metrics
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

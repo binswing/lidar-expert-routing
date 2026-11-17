@@ -140,7 +140,7 @@ def test_the_head_replaces_the_geometric_mean_on_the_disputed_points_only():
         model.log_prob(training.labelled(training.points_of(scan(), [1.0, 1.0], standardiser(), "cpu")))
 
 
-@pytest.mark.filterwarnings("ignore:Detected call of `lr_scheduler.step\(\)` before:UserWarning")   # no step ever trains here
+@pytest.mark.filterwarnings("ignore:Detected call of `lr_scheduler.step:UserWarning")   # no step ever trains here
 def test_a_step_without_any_disputed_labelled_point_changes_nothing_and_does_not_fail():
     frame = scan(seed=3)
     frame.logps = [frame.logps[0], frame.logps[0].copy()]         # the experts agree everywhere

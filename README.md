@@ -24,9 +24,9 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
 | Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
 | Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | three seeds each trained and scored on molab, 17 Nov. mIoU on `router_dev`: baseline 6 mean 55.1% (range over seeds 0.3), baseline 6b mean 54.9% (range 0.1), both below the best single expert (61.2%); no run ever predicts bicyclist, a class `router_train` does not contain (PLAN §16) |
-| Router | not started |
+| Router (`router/models.py`, `losses.py`, `diagnostics.py`, `scripts/train_router.py`) | code written and tested on the laptop with made-up scans, 17 Nov; not yet run on molab |
 
-Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router itself is not written yet.
+Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router is written but not yet trained on the real data.
 
 ## Data protocol
 
@@ -90,6 +90,8 @@ Loss: `L = L_seg + λ_r · L_route + λ_b · L_bal`
 - `L_seg`: class-weighted cross-entropy plus Lovász-Softmax on the fused prediction.
 - `L_route`: KL divergence between the routing weights and a target that favours the expert giving the true class more probability.
 - `L_bal`: a penalty, per range bin, that stops the router from collapsing onto one expert.
+
+The router starts with equal weights, which is the plain average of the two experts, and learns from there.
 
 Details and default values: PLAN §7.
 
@@ -180,12 +182,13 @@ The remaining steps are added as they are built: pack the data, train the two ex
     scripts/                            make_splits.py, day-1 checks, pack_data.py, restore_data.py, hf_store.py, molab/,
                                         data_extent.py, train_spunet.py, dump_spunet.py, train_cenet.py, dump_cenet.py,
                                         check_dumps.py, eval_expert.py, run_history.py, pack_dumps.py, restore_dumps.py,
-                                        eval_fusion.py, fit_temperatures.py, fit_feature_stats.py, train_stacking.py
+                                        eval_fusion.py, fit_temperatures.py, fit_feature_stats.py, train_stacking.py,
+                                        train_router.py (both on _fusion_run.py)
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);
-                                        losses.py (L_seg), models.py (the stacking baselines), training.py (the loop);
-                                        to come: the router and its two extra losses
+                                        losses.py (L_seg, L_route, L_bal), models.py (the stacking baselines and the router),
+                                        training.py (the loop), diagnostics.py (what the router does with its weights)
     eval/                               metrics
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

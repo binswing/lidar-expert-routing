@@ -1,7 +1,6 @@
 """Stacking baselines: router/losses.py, models.py, training.py and scripts/train_stacking.py (PLAN §7, §8)."""
 from __future__ import annotations
 
-import itertools
 import json
 import sys
 
@@ -10,11 +9,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-import synthetic_scans as synthetic  # noqa: E402  (tests/synthetic_scans.py)
+import fusion_world  # noqa: E402  (tests/fusion_world.py)
 from eval import metrics  # noqa: E402
-from protocol import class_weights, compact, dumps, splits  # noqa: E402
-from router import data, features, losses, models, training  # noqa: E402
-from scripts import _common, hf_store, train_stacking  # noqa: E402
+from protocol import dumps, splits  # noqa: E402
+from router import data, losses, models, training  # noqa: E402
+from scripts import _common, train_stacking  # noqa: E402
 
 C = 19
 
@@ -94,15 +93,15 @@ def test_the_segmentation_loss_adds_both_parts_and_can_be_differentiated():
 # ---------------------------------------------------------------------------- the models
 
 def test_the_models_have_the_planned_shape():
-    assert models.STACKING_INPUTS == 2 * 19 + 13 == 51 and models.METHODS == ("stacking", "stacking_residual")
+    assert models.STACKING_INPUTS == 2 * 19 + 13 == 51 and models.STACKING_METHODS == ("stacking", "stacking_residual")
     expected = (51 * 128 + 128) + (128 * 128 + 128) + (128 * 19 + 19)
-    for method in models.METHODS:
+    for method in models.STACKING_METHODS:
         model = models.build(method)
         assert models.parameter_count(model) == expected == 25_619
         out = model(torch.randn(10, 51), torch.log_softmax(torch.randn(10, 19), dim=1))
         assert out.shape == (10, 19) and torch.allclose(torch.exp(out).sum(dim=1), torch.ones(10), atol=1e-6)
     with pytest.raises(ValueError, match="unknown method"):
-        models.build("router")
+        models.build("mlp")
 
 
 def test_residual_stacking_starts_as_the_mean_of_log_probabilities():
@@ -138,7 +137,8 @@ def run_toy(seed: int = 0, **changes):
     settings = {"epochs": 40, "frames_per_step": 4, "learning_rate": 1e-2, "weight_decay": 1e-4, "seed": seed, "workers": 2,
                 "log": lambda line: None, **changes}
     names = [str(n) for n in range(10)]                     # 10 frames, 4 per step: the last step of an epoch has 2
-    history = training.train(model, names, lambda name: name, toy_points, torch.ones(19), **settings)
+    history = training.train(model, names, lambda name: name, toy_points, training.segmentation_objective(torch.ones(19)),
+                             **settings)
     return model, history
 
 
@@ -190,10 +190,10 @@ def test_read_ahead_keeps_the_order_and_never_reads_far_in_advance():
 
 # ---------------------------------------------------------------------------- the script
 
-SOURCE = {"spunet": {"untrained": False, "checkpoint_sha256": "ab" * 32, "epoch": 50},
-          "cenet": {"untrained": False, "checkpoint_sha256": "cd" * 32, "epoch": 160}}
-T = {"spunet": 2.0, "cenet": 1.5}
+T = fusion_world.T
 ROAD, BUILDING, VEGETATION = 8, 12, 14
+SAYS = {"spunet": {ROAD: ROAD, BUILDING: BUILDING, VEGETATION: BUILDING},
+        "cenet": {ROAD: ROAD, BUILDING: ROAD, VEGETATION: VEGETATION}}
 
 
 def run(monkeypatch, *argv) -> int:
@@ -201,54 +201,20 @@ def run(monkeypatch, *argv) -> int:
     return _common.run_masked(train_stacking.main)
 
 
+def class_confusing_expert(expert, target, xyz, rng):
+    """spunet takes vegetation for building, cenet takes building for road."""
+    logits = rng.normal(0, 1, (len(target), C))
+    for true_class, said in SAYS[expert].items():
+        logits[target == true_class, said] += 6.0
+    return logits, {extra: rng.random(len(target)) < 0.25 for extra in dumps.EXTRAS[expert]}
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """Three synthetic scans of router_train and of router_dev. spunet takes vegetation for building, cenet takes
     building for road, so neither expert is right everywhere but the pair always holds the answer.
     Returns (tmp, {role: frame names}, uploads, the common arguments)."""
-    monkeypatch.setattr(_common, "RESULTS", tmp_path / "results")
-    names = {role: dumps.sample_frames(role, 3) for role in ("router_train", "router_dev")}
-    by_sequence: dict[int, list[int]] = {}
-    for name in itertools.chain(*names.values()):
-        sequence, frame = splits.parse_frame_id(name)
-        by_sequence.setdefault(sequence, []).append(frame)
-    synthetic.write_tree(tmp_path / "data", by_sequence)
-    rng = np.random.default_rng(0)
-    says = {"spunet": {ROAD: ROAD, BUILDING: BUILDING, VEGETATION: BUILDING},
-            "cenet": {ROAD: ROAD, BUILDING: ROAD, VEGETATION: VEGETATION}}
-    for expert in dumps.EXPERTS:
-        assert dumps.claim(tmp_path / "dumps", expert, SOURCE[expert]) is None
-        for sequence, frames in by_sequence.items():
-            for frame in frames:
-                scan = dumps.scan_path(tmp_path / "data", sequence, frame)
-                raw = np.fromfile(str(scan).replace("velodyne", "labels").replace(".bin", ".label"), dtype="<u4")
-                target = metrics.train_ids(compact.map_labels(raw)).astype(np.int64)
-                logits = rng.normal(0, 1, (len(target), C))
-                for true_class, said in says[expert].items():
-                    logits[target == true_class, said] += 6.0
-                extras = {extra: rng.random(len(target)) < 0.25 for extra in dumps.EXTRAS[expert]}
-                dumps.write_frame(tmp_path / "dumps", expert, sequence, frame,
-                                  logits - np.log(np.exp(logits).sum(axis=1, keepdims=True)), extras=extras)
-    # the fitted files, as scripts/fit_temperatures.py and fit_feature_stats.py write them
-    temperatures = tmp_path / "temperatures.json"
-    temperatures.write_text(json.dumps({"sample_only": True, "experts": {
-        e: {"temperature": T[e], "source": SOURCE[e]} for e in dumps.EXPERTS}}))
-    inputs, log_q = features.Statistics(), features.Statistics(size=38)
-    for name in names["router_train"]:
-        frame = data.load_frame(tmp_path / "dumps", tmp_path / "data", *splits.parse_frame_id(name))
-        tempered = features.tempered([torch.from_numpy(x) for x in frame.logps], [T["spunet"], T["cenet"]])
-        inputs.add(features.compute(tempered, torch.from_numpy(frame.xyz), torch.from_numpy(frame.intensity),
-                                    torch.from_numpy(frame.lost_pixel)))
-        log_q.add(features.log_q_table(tempered))
-    stats = tmp_path / "feature_stats.json"
-    stats.write_text(json.dumps({"sample_only": True, "features": list(features.NAMES), **inputs.result(),
-                                 "log_q": log_q.result(), "temperatures": T, "sources": SOURCE}))
-    uploads = []
-    monkeypatch.setattr(hf_store, "check", lambda kind, write=True: {"repo": "someone/fake", "private": True})
-    monkeypatch.setattr(hf_store, "upload", lambda kind, sent: uploads.append((kind, sorted(sent))))
-    monkeypatch.setattr(class_weights, "log_weights", lambda role: [1.0] * C)   # the real weights are 0 for no class here
-    common = ("--dumps", tmp_path / "dumps", "--data-root", tmp_path / "data", "--temperatures", temperatures,
-              "--feature-stats", stats, "--workers", 2, "--epochs", 30, "--frames-per-step", 2, "--learning-rate", 0.01)
+    names, uploads, common = fusion_world.build(tmp_path, monkeypatch, class_confusing_expert)
     return tmp_path, names, uploads, common
 
 
@@ -261,6 +227,18 @@ def test_a_run_on_samples_beats_both_experts_and_is_never_uploaded(world, monkey
     report = json.loads((folder / "report.json").read_text())
     assert report["sample_only"] is True and report["method"] == method and report["parameters"] == 25_619
     assert report["recipe"]["train_frames"] == 3 and report["recipe"]["temperatures"] == T
+    # the runs of 17 Nov in the checkpoint repo are recognised by their recipe: its fields and texts must not change
+    assert set(report["recipe"]) == {
+        "method", "seed", "epochs", "frames_per_step", "learning_rate", "weight_decay", "optimizer", "schedule", "model",
+        "loss", "kept", "train_role", "train_frames", "temperatures", "expert_checkpoints", "feature_stats_sha256"}
+    assert report["recipe"]["model"] == "MLP 51 -> 128 -> 128 -> 19, ReLU" + (
+        "; added to the mean of ln q_k; last layer starts at zero" if method == "stacking_residual" else "")
+    assert report["recipe"]["loss"] == ("per scan: cross-entropy weighted by -ln f_c of router_train, plus Lovasz-Softmax; "
+                                        "labelled points only")
+    assert (report["recipe"]["optimizer"], report["recipe"]["kept"], report["recipe"]["train_role"]) == (
+        "AdamW", "the model of the last step", "router_train")
+    assert report["recipe"]["schedule"] == "cosine from the learning rate to 0 over all steps, no warm-up"
+    assert (report["recipe"]["method"], report["recipe"]["seed"], report["recipe"]["epochs"]) == (method, 0, 30)
     assert len(report["history"]) == 30 and report["history"][-1]["loss"] < report["history"][0]["loss"]
     # each expert alone gets one of the three classes wrong everywhere; the stacked model reads both
     assert report["dev"]["miou"] > 0.9 and report["dev"]["accuracy"] > 0.9
@@ -276,29 +254,8 @@ def test_a_run_on_samples_beats_both_experts_and_is_never_uploaded(world, monkey
 
 def test_a_real_run_is_uploaded_once_and_reported_when_repeated(world, monkeypatch, capsys):
     tmp, names, uploads, common = world
-    real = {path: tmp / f"real_{path.name}" for path in (tmp / "temperatures.json", tmp / "feature_stats.json")}
-    for source, target in real.items():                                   # the same files, not marked as samples
-        target.write_text(json.dumps({**json.loads(source.read_text()), "sample_only": False}))
-    common = tuple(real.get(value, value) for value in common)
-    monkeypatch.setattr(splits, "frames", lambda role: tuple(names[role]))  # pretend each split has these three frames
-    repo = tmp / "repo"
-
-    def upload(kind, sent):
-        uploads.append((kind, sorted(sent)))
-        for name, path in sent.items():
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_bytes(path.read_bytes())
-
-    def download(kind, name, local_dir):
-        target = local_dir / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((repo / name).read_bytes())
-        return target
-
-    monkeypatch.setattr(hf_store, "upload", upload)
-    monkeypatch.setattr(hf_store, "download", download)
-    monkeypatch.setattr(hf_store, "listing", lambda kind: sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*")
-                                                                 if p.is_file()))
+    common = fusion_world.make_real(tmp, monkeypatch, names, common)   # the same files, not marked as samples
+    repo = fusion_world.fake_repo(tmp, monkeypatch, uploads)
     assert run(monkeypatch, "--method", "stacking", *common) == 0
     out = capsys.readouterr().out
     wanted = [f"router/runs/stacking-seed0/{name}" for name in ("dev_frame_confusions.npy", "model.pt", "report.json")]

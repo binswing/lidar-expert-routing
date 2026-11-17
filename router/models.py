@@ -14,6 +14,16 @@ log-probabilities instead of replacing it,
 and its last layer starts at zero, so before training it is exactly baseline 3 (the
 mean of log-probabilities). It can keep predicting a class that router_train never
 shows, because the experts' own scores pass through.
+
+The router (the method of this project, PLAN §7): a smaller network reads only the 13
+router inputs and decides, per point, how much to trust each expert. It never
+outputs class scores of its own:
+
+    w = softmax(g(s)),   g: 13 -> 64 -> 64 -> 2 with ReLU      (one weight per expert, summing to 1)
+    p = sum_k w_k * q_k                                         (a weighted average of the experts)
+
+Its last layer starts at zero, so before training w = 1/2 for both experts and the
+router is exactly the mean of probabilities at the temperatures.
 """
 from __future__ import annotations
 
@@ -24,7 +34,8 @@ from protocol import dumps
 from router import features
 
 STACKING_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + len(features.NAMES)   # 38 + 13
-METHODS = ("stacking", "stacking_residual")
+STACKING_METHODS = ("stacking", "stacking_residual")
+METHODS = (*STACKING_METHODS, "router")
 
 
 class Stacking(nn.Module):
@@ -44,10 +55,41 @@ class Stacking(nn.Module):
             logits = logits + base
         return torch.log_softmax(logits, dim=1)
 
+    def log_prob(self, points) -> torch.Tensor:
+        """ln p for the points of a scan (router/training.py: Points)."""
+        return self(points.x, points.base)
+
+
+class Router(nn.Module):
+    def __init__(self, inputs: int = len(features.NAMES), hidden: int = 64, experts: int = len(dumps.EXPERTS)):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(inputs, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU(),
+                                 nn.Linear(hidden, experts))
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def log_weights(self, s: torch.Tensor) -> torch.Tensor:
+        """ln w, (N, experts). `s` is (N, inputs), the standardised router inputs."""
+        return torch.log_softmax(self.net(s), dim=1)
+
+    @staticmethod
+    def mix(log_w: torch.Tensor, log_q: torch.Tensor) -> torch.Tensor:
+        """ln sum_k w_k q_k, (N, classes). `log_w` is (N, experts), `log_q` is (N, experts, classes)."""
+        return torch.logsumexp(log_w.unsqueeze(2) + log_q, dim=1)
+
+    def forward(self, s: torch.Tensor, log_q: torch.Tensor) -> torch.Tensor:
+        return self.mix(self.log_weights(s), log_q)
+
+    def log_prob(self, points) -> torch.Tensor:
+        """ln p for the points of a scan (router/training.py: Points)."""
+        return self(points.inputs, points.log_q)
+
 
 def build(method: str) -> nn.Module:
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}'; expected one of {METHODS}")
+    if method == "router":
+        return Router()
     return Stacking(residual=method == "stacking_residual")
 
 

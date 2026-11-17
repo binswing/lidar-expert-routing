@@ -1,0 +1,123 @@
+"""Train the router on router_train and score it on router_dev (docs/PLAN.md §7).
+
+    python scripts/train_router.py --lambda-route 0.5 --tau 1
+
+The router (router/models.py) reads the 13 router inputs of a point and gives each
+expert a weight; the prediction is the weighted average of the two experts'
+distributions at their temperatures. Its loss per scan, over the labelled points:
+
+    L = L_seg + lambda_route * L_route + lambda_balance * L_bal
+
+    L_seg    cross-entropy weighted by class, plus Lovasz-Softmax, on the fused prediction
+    L_route  pulls the weights towards the expert that gave the true class more
+             probability; --tau sets how sharply (small: all weight to the better expert)
+    L_bal    acts only if, inside a range bin, one expert's mean weight falls so low that
+             the entropy of the mean weights is below --balance-floor times ln 2
+
+The lines printed per epoch show the three terms unweighted. Everything else is as
+for the stacking baselines (scripts/_fusion_run.py): the plan's training defaults,
+router_dev scored once after training, the run stored in the checkpoint repo under
+router/runs/<run>/ and reported from there when the script is called again.
+
+The grid of the plan is lambda_route in {0.1, 0.5, 1} times tau in {0.25, 1}, with
+seeds 0, 1, 2. The default name of a run is router-lambda<lambda_route>-tau<tau>-seed<seed>.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from protocol import dumps  # noqa: E402
+from router import diagnostics, training  # noqa: E402
+from scripts import _fusion_run  # noqa: E402
+from scripts._common import run_masked  # noqa: E402
+
+LAMBDA_BALANCE, BALANCE_FLOOR = 0.1, 0.5   # the plan's defaults
+
+
+class Observer:
+    """Collects what the router did on every scored scan (router/diagnostics.py)."""
+
+    def __init__(self):
+        self.summary = diagnostics.RoutingSummary(list(training.range_edges()))
+
+    @torch.no_grad()
+    def add(self, model, points: training.Points, pred: torch.Tensor) -> None:
+        weights = torch.exp(model.log_weights(points.inputs))
+        self.summary.add(weights, points.log_q, points.target, points.range_bin, pred)
+
+    def report(self) -> dict:
+        return {"routing": self.summary.result()}
+
+
+def show_routing(report: dict) -> None:
+    routing = report["routing"]
+    first, second = routing["experts"]
+
+    def weights(mean: dict) -> str:
+        return " | ".join(f"{expert} {'n/a' if mean[expert] is None else format(mean[expert], '.3f')}" for expert in (first, second))
+
+    def share(value: float | None) -> str:
+        return "n/a" if value is None else f"{100 * value:.1f}%"
+
+    print("mean weight per expert (the two weights of a point sum to 1):")
+    print(f"  all points: {weights(routing['mean_weight'])}")
+    for b in routing["range_bins"]:
+        high = "+" if b["to_m"] is None else f"-{b['to_m']:g}"
+        print(f"  {b['from_m']:g}{high} m: {weights(b['mean_weight'])}")
+    print("by which expert's most likely class is the true one:")
+    for name, row in routing["outcomes"].items():
+        print(f"  {name.replace('_', ' ')}: {share(row['share_of_points'])} of the points | mean weight {weights(row['mean_weight'])}"
+              f" | larger weight on {first} for {share(row['larger_weight_on'][first])}, on {second} for "
+              f"{share(row['larger_weight_on'][second])} | fused prediction right for {share(row['fused_right'])}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--lambda-route", type=float, required=True, help="weight of L_route (the plan's grid: 0.1, 0.5, 1)")
+    parser.add_argument("--tau", type=float, required=True, help="sharpness of the routing targets (the plan's grid: 0.25, 1)")
+    parser.add_argument("--lambda-balance", type=float, default=LAMBDA_BALANCE, help="weight of L_bal")
+    parser.add_argument("--balance-floor", type=float, default=BALANCE_FLOOR,
+                        help="L_bal acts below this share of the largest possible entropy, ln(number of experts)")
+    _fusion_run.add_arguments(parser)
+    args = parser.parse_args()
+    if args.lambda_route < 0 or args.lambda_balance < 0 or not args.tau > 0 or not 0 <= args.balance_floor <= 1:
+        print("STOP: --lambda-route and --lambda-balance must not be negative, --tau must be positive, "
+              "--balance-floor must lie in 0..1")
+        return 1
+    setup = _fusion_run.prepare(args)
+    if setup is None:
+        return 1
+    edges = list(training.range_edges())
+    h_floor = args.balance_floor * math.log(len(dumps.EXPERTS))
+    recipe = _fusion_run.base_recipe(
+        args, setup, "router",
+        model="MLP 13 -> 64 -> 64 -> 2, ReLU; weights = softmax of its output; last layer starts at zero; "
+              "prediction = sum_k w_k softmax(logp_k / T_k)",
+        loss="per scan, labelled points only: L_seg (cross-entropy weighted by -ln f_c of router_train, plus Lovasz-Softmax) "
+             "+ lambda_route * mean KL(r || w), r_k proportional to q_k(y)^(1/tau), no gradient through r "
+             "+ lambda_balance * sum over the range bins of max(0, h_floor - H(mean w in the bin))")
+    recipe.update(lambda_route=args.lambda_route, tau=args.tau, lambda_balance=args.lambda_balance, h_floor=h_floor,
+                  range_bin_edges_m=[edge for edge in edges if math.isfinite(edge)])
+    run = args.run or (f"router-lambda{args.lambda_route:g}-tau{args.tau:g}"
+                       + (f"-balance{args.lambda_balance:g}" if args.lambda_balance != LAMBDA_BALANCE else "")
+                       + (f"-floor{args.balance_floor:g}" if args.balance_floor != BALANCE_FLOOR else "")
+                       + f"-seed{args.seed}")
+
+    def make_objective(class_weights: torch.Tensor):
+        return training.router_objective(class_weights, lambda_route=args.lambda_route, tau=args.tau,
+                                         lambda_balance=args.lambda_balance, h_floor=h_floor, bins=len(edges) - 1)
+
+    title = f"router, lambda_route {args.lambda_route:g}, tau {args.tau:g}, lambda_balance {args.lambda_balance:g}"
+    return _fusion_run.execute(args, setup, run=run, method="router", title=title, recipe=recipe,
+                               make_objective=make_objective, make_observer=Observer, show_extra=show_routing)
+
+
+if __name__ == "__main__":
+    sys.exit(run_masked(main))

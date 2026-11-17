@@ -1,9 +1,13 @@
-"""The segmentation loss L_seg of the router side (docs/PLAN.md §7).
+"""The losses of the router side (docs/PLAN.md §7).
 
     L_seg = class-weighted cross-entropy on ln p  +  Lovasz-Softmax on p
 
 for the labelled points of one scan, where p is a method's class distribution per
 point. The stacking baselines and the router train with this same loss (PLAN §8).
+The router adds two terms on its weights w (one weight per expert and point,
+summing to 1), described at `routing_loss` and `balance_loss`:
+
+    L = L_seg + lambda_r * L_route + lambda_b * L_bal
 
 Cross-entropy rewards probability on the true class, point by point. The
 Lovasz-Softmax loss (Berman, Triki and Blaschko, CVPR 2018; written here from the
@@ -61,3 +65,53 @@ def segmentation_loss(log_prob: torch.Tensor, target: torch.Tensor, class_weight
     cross_entropy = weighted_cross_entropy(log_prob, target, class_weights)
     lovasz = lovasz_softmax(torch.exp(log_prob), target)
     return cross_entropy + lovasz, {"cross_entropy": float(cross_entropy.detach()), "lovasz": float(lovasz.detach())}
+
+
+def routing_targets(log_q: torch.Tensor, target: torch.Tensor, tau: float) -> torch.Tensor:
+    """ln of the weights the routing loss asks for: per point, each expert's share of q_k(y)^(1/tau).
+
+    `log_q` is (N, K, C), ln q_k of every expert at its temperature; `target` is (N,) with the true class y.
+    The result is (N, K) and carries no gradient. An expert that gave the true class more probability gets
+    the larger share; equal experts get equal shares; a small tau sharpens the shares towards 0 and 1.
+    (PLAN §7 writes these targets q_i; here q_k already names expert k's distribution.)
+    """
+    if log_q.ndim != 3 or target.shape != (len(log_q),):
+        raise ValueError(f"expected log_q (N, K, C) and target (N,), got {tuple(log_q.shape)} and {tuple(target.shape)}")
+    if not tau > 0:
+        raise ValueError(f"tau must be positive, got {tau}")
+    index = target.view(-1, 1, 1).expand(-1, log_q.shape[1], 1)
+    true_class = log_q.detach().gather(2, index).squeeze(2)            # (N, K): ln q_k(y)
+    return torch.log_softmax(true_class / tau, dim=1)
+
+
+def routing_loss(log_w: torch.Tensor, log_q: torch.Tensor, target: torch.Tensor, tau: float) -> torch.Tensor:
+    """L_route: the mean over the points of KL(r_i || w_i), r_i the routing targets above.
+
+    `log_w` is (N, K), the logarithm of the router's weights. The loss is 0 when the weights equal the
+    targets and grows as weight moves to the expert that gave the true class less probability.
+    """
+    log_r = routing_targets(log_q, target, tau)
+    if log_w.shape != log_r.shape:
+        raise ValueError(f"expected log_w {tuple(log_r.shape)}, got {tuple(log_w.shape)}")
+    if len(log_w) == 0:
+        return log_w.sum() * 0.0
+    return (torch.exp(log_r) * (log_r - log_w)).sum(dim=1).mean()
+
+
+def balance_loss(log_w: torch.Tensor, range_bin: torch.Tensor, bins: int, h_floor: float) -> torch.Tensor:
+    """L_bal: the sum over the range bins of max(0, h_floor - H(mean weight in the bin)).
+
+    `range_bin` is (N,) with the bin of every point. H is the entropy of the bin's mean weights over the
+    experts: ln K when the bin uses all experts equally, 0 when every point of the bin has all its weight
+    on the same expert. A bin adds to the loss only while its entropy is below `h_floor`, so the term
+    acts only against a router that drops one expert inside a distance band. A bin without points adds nothing.
+    """
+    if log_w.ndim != 2 or range_bin.shape != (len(log_w),):
+        raise ValueError(f"expected log_w (N, K) and range_bin (N,), got {tuple(log_w.shape)} and {tuple(range_bin.shape)}")
+    weights = torch.exp(log_w)
+    sums = torch.zeros(bins, weights.shape[1], dtype=weights.dtype, device=weights.device).index_add_(0, range_bin, weights)
+    counts = torch.bincount(range_bin, minlength=bins)
+    filled = counts > 0
+    mean = sums[filled] / counts[filled].unsqueeze(1).to(weights.dtype)
+    entropy = -(mean * torch.log(mean.clamp_min(1e-30))).sum(dim=1)
+    return torch.clamp(h_floor - entropy, min=0.0).sum()

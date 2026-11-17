@@ -1,12 +1,14 @@
 """Training and prediction for the learned fusion models (docs/PLAN.md §7 "Training", §8).
 
-One step takes a few whole scans. Each scan contributes L_seg (router/losses.py) over
-its labelled points; the step's loss is the mean over its scans. AdamW, a cosine
-learning-rate schedule from the first step to the last, and the model of the last
-step is kept.
+One step takes a few whole scans. Each scan contributes its loss over its labelled
+points; the step's loss is the mean over its scans. The loss of a scan is an
+"objective": L_seg alone for the stacking baselines, L_seg plus the routing and the
+balance term for the router (router/losses.py). AdamW, a cosine learning-rate
+schedule from the first step to the last, and the model of the last step is kept.
 """
 from __future__ import annotations
 
+import functools
 import math
 import time
 from dataclasses import dataclass
@@ -14,7 +16,16 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from eval import metrics
 from router import data, features, losses
+
+PART_LABELS = {"cross_entropy": "cross-entropy", "lovasz": "Lovasz", "route": "route", "balance": "balance"}
+
+
+@functools.lru_cache(maxsize=1)
+def range_edges() -> tuple[float, ...]:
+    """The edges of the range bins in metres (configs/metrics.yaml): 0, 10, 20, 30, 40, inf."""
+    return tuple(metrics.load_config()["range_bins"])
 
 
 @dataclass
@@ -38,34 +49,71 @@ class Points:
     x: torch.Tensor        # (N, 51) the standardised log-probabilities of both experts, then the standardised inputs
     base: torch.Tensor     # (N, 19) mean_k ln q_k
     target: torch.Tensor   # (N,) int64 train ids; 255 = unlabeled
+    log_q: torch.Tensor | None = None       # (N, K, 19) ln q_k of every expert at its temperature, not standardised
+    range_bin: torch.Tensor | None = None   # (N,) int64, the range bin of the point (see range_edges)
+
+    @property
+    def inputs(self) -> torch.Tensor:
+        """(N, 13) the standardised router inputs: the last columns of x."""
+        return self.x[:, -len(features.NAMES):]
 
 
 def points_of(frame: data.Frame, temperatures: list[float], standardiser: Standardiser, device: str) -> Points:
     """Every point of a frame as a model reads it. The density input needs all points, so nothing is dropped here."""
     log_q = features.tempered([torch.from_numpy(logp).to(device) for logp in frame.logps], temperatures)
-    inputs = features.compute(log_q, torch.from_numpy(frame.xyz).to(device), torch.from_numpy(frame.intensity).to(device),
+    xyz = torch.from_numpy(frame.xyz).to(device)
+    inputs = features.compute(log_q, xyz, torch.from_numpy(frame.intensity).to(device),
                               torch.from_numpy(frame.lost_pixel).to(device))
     x = torch.cat([features.standardise(features.log_q_table(log_q), standardiser.log_q_mean, standardiser.log_q_std),
                    features.standardise(inputs, standardiser.inputs_mean, standardiser.inputs_std)], dim=1)
     target = torch.from_numpy(frame.target.astype(np.int64)).to(device)
-    return Points(x, torch.stack(log_q).mean(dim=0), target)
+    return Points(x, torch.stack(log_q).mean(dim=0), target, torch.stack(log_q, dim=1),
+                  features.range_bin(xyz, list(range_edges())))
 
 
 def labelled(points: Points, ignore: int = 255) -> Points:
     keep = points.target != ignore
-    return Points(points.x[keep], points.base[keep], points.target[keep])
+    return Points(points.x[keep], points.base[keep], points.target[keep],
+                  None if points.log_q is None else points.log_q[keep],
+                  None if points.range_bin is None else points.range_bin[keep])
+
+
+def segmentation_objective(class_weights: torch.Tensor):
+    """L_seg alone, the loss of the stacking baselines. Returns objective(model, points) -> (loss, its parts)."""
+    def objective(model, points: Points):
+        return losses.segmentation_loss(model.log_prob(points), points.target, class_weights)
+    return objective
+
+
+def router_objective(class_weights: torch.Tensor, *, lambda_route: float, tau: float, lambda_balance: float,
+                     h_floor: float, bins: int | None = None):
+    """L_seg + lambda_route * L_route + lambda_balance * L_bal, the loss of the router (PLAN §7).
+
+    The parts are returned unweighted, so a logged "route" or "balance" is the term itself.
+    """
+    bins = len(range_edges()) - 1 if bins is None else bins
+
+    def objective(model, points: Points):
+        log_w = model.log_weights(points.inputs)
+        loss, parts = losses.segmentation_loss(model.mix(log_w, points.log_q), points.target, class_weights)
+        route = losses.routing_loss(log_w, points.log_q, points.target, tau)
+        balance = losses.balance_loss(log_w, points.range_bin, bins, h_floor)
+        return (loss + lambda_route * route + lambda_balance * balance,
+                {**parts, "route": float(route.detach()), "balance": float(balance.detach())})
+    return objective
 
 
 class TooLong(RuntimeError):
     """The projected training time is above the allowed limit."""
 
 
-def train(model: torch.nn.Module, names: list[str], load, to_points, class_weights: torch.Tensor, *, epochs: int,
+def train(model: torch.nn.Module, names: list[str], load, to_points, objective, *, epochs: int,
           frames_per_step: int, learning_rate: float, weight_decay: float, seed: int, workers: int = 8,
           probe_steps: int = 30, max_minutes: float | None = None, log=print) -> list[dict]:
     """Train `model` in place on the frames `names`; returns one record per epoch.
 
-    `load(name)` reads a frame (in worker threads); `to_points(frame)` puts it on the device.
+    `load(name)` reads a frame (in worker threads); `to_points(frame)` puts it on the device;
+    `objective(model, points)` gives the loss of one scan's labelled points and its parts.
     The order of the frames is drawn anew for every epoch from `seed`. After `probe_steps`
     steps the time for the whole schedule is projected and printed; if it is above
     `max_minutes`, TooLong is raised and the model must not be used.
@@ -79,7 +127,7 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, class_weigh
     model.train()
     for epoch in range(1, epochs + 1):
         order = [names[i] for i in torch.randperm(len(names), generator=generator).tolist()]
-        sums = {"loss": 0.0, "cross_entropy": 0.0, "lovasz": 0.0}
+        sums = {"loss": 0.0}
         frames_done, epoch_started = 0, time.time()
         batch: list[data.Frame] = []
         for frame in data.read_ahead(order, load, workers=workers, ahead=4 * frames_per_step):
@@ -91,11 +139,11 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, class_weigh
                 points = labelled(to_points(item))
                 if len(points.target) == 0:
                     continue
-                loss, parts = losses.segmentation_loss(model(points.x, points.base), points.target, class_weights)
+                loss, parts = objective(model, points)
                 total = loss if total is None else total + loss
                 sums["loss"] += float(loss.detach())
-                sums["cross_entropy"] += parts["cross_entropy"]
-                sums["lovasz"] += parts["lovasz"]
+                for key, value in parts.items():
+                    sums[key] = sums.get(key, 0.0) + value
             frames_done += len(batch)
             if total is not None:
                 optimizer.zero_grad()
@@ -115,8 +163,8 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, class_weigh
         record = {"epoch": epoch, "frames": frames_done, **{key: value / max(frames_done, 1) for key, value in sums.items()},
                   "learning_rate_at_end": scheduler.get_last_lr()[0], "seconds": round(time.time() - epoch_started, 1)}
         history.append(record)
-        log(f"  epoch {epoch}/{epochs}: loss {record['loss']:.4f} (cross-entropy {record['cross_entropy']:.4f}, "
-            f"Lovasz {record['lovasz']:.4f}), {record['seconds']:.0f} s")
+        detail = ", ".join(f"{PART_LABELS.get(key, key)} {record[key]:.4f}" for key in sums if key != "loss")
+        log(f"  epoch {epoch}/{epochs}: loss {record['loss']:.4f} ({detail}), {record['seconds']:.0f} s")
     model.eval()
     return history
 
@@ -125,4 +173,4 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, class_weigh
 def predict(model: torch.nn.Module, points: Points) -> torch.Tensor:
     """The model's class distribution for every row of `points`, float64 (N, 19) on the CPU."""
     model.eval()
-    return torch.exp(model(points.x, points.base).to(torch.float64)).cpu()
+    return torch.exp(model.log_prob(points).to(torch.float64)).cpu()

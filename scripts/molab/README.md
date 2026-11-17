@@ -77,16 +77,15 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: seeds 1 and 2 of the two stacking baselines; the decision rule of PLAN §6 needs three seeds.
-# About 50 minutes: four trainings of about 10 minutes, each followed by scoring. Each stops by itself if it would need more than 45 minutes.
-# Download the notebook afterwards as: 15_stacking_seeds_1_2.ipynb
+# cell 4: the current task. Now: the first router run, one of the 18 runs of the grid in PLAN §7 (lambda_route 0.5, tau 1, seed 0).
+# About 15 minutes; about 25 in a new session, which first brings the files back. The training stops by itself above 45 minutes.
+# Download the notebook afterwards as: 16_router_first_run.ipynb
 INSTALLED  # makes marimo run cell 3 first
+sh(f"{PY} -m pytest -q tests/test_router.py tests/test_stacking.py", cwd=REPO)
 sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
 sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet", cwd=REPO)
-sh(f"{PY} scripts/train_stacking.py --method stacking --seed 1", cwd=REPO)
-sh(f"{PY} scripts/train_stacking.py --method stacking --seed 2", cwd=REPO)
-sh(f"{PY} scripts/train_stacking.py --method stacking_residual --seed 1", cwd=REPO)
-sh(f"{PY} scripts/train_stacking.py --method stacking_residual --seed 2", cwd=REPO)
+sh(f"{PY} scripts/train_stacking.py --method stacking", cwd=REPO)
+sh(f"{PY} scripts/train_router.py --lambda-route 0.5 --tau 1", cwd=REPO)
 ```
 
 ```python
@@ -102,12 +101,14 @@ INSTALLED
 What cells 4, 5 and 6 do now:
 
 - Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 still holds the stacking runs with seeds 1 and 2 of 17 Nov. Running it again trains nothing: all four runs are in the checkpoint repo and are reported from there. What it did:
-  1. put the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brought both experts' stored outputs back from the outputs repo (37 GB); in a session that still has them, both steps skip;
-  2. four calls of `scripts/train_stacking.py`. Each took the temperatures and the input statistics from the checkpoint repo, trained for 20 passes over `router_train` (about 9 minutes), scored the model on all of `router_dev`, and uploaded the run to `router/runs/<method>-seed<N>/`.
-- A seed changes the initial weights and the order of the scans, nothing else.
-- Result over seeds 0, 1, 2 on `router_dev`: plain stacking 54.9, 55.2, 55.1% mIoU; residual stacking 54.9, 54.8, 54.9%.
-- No molab task is waiting. The next one comes with the router code.
+- Cell 4 now makes the first run of the router:
+  1. runs the tests of the new router code and of the stacking code on molab (on the laptop they only run in a second environment);
+  2. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brings both experts' stored outputs back from the outputs repo (37 GB); in a session that still has them, both steps skip;
+  3. calls `scripts/train_stacking.py --method stacking` once more. Nothing is trained: the run of 17 Nov must be found in the checkpoint repo and reported from there. The stacking script was rebuilt on code it now shares with the router script, and this line shows that it still recognises its stored runs. If it prints "another recipe" instead, tell Claude;
+  4. `scripts/train_router.py --lambda-route 0.5 --tau 1` trains the router with seed 0 for 20 passes over `router_train` (about 10 minutes expected, as for a stacking model), scores it on all of `router_dev`, and uploads the run to `router/runs/router-lambda0.5-tau1-seed0/`.
+- Besides the scores, the router run prints how much weight each expert got: over all points, per range bin, and split by which expert was right.
+- This run is one of the 18 of the plan's grid, so it is not repeated later. The other 17 take about 3 hours and will be a background job, started only once that is agreed in the chat.
+- If the notebook restarts and the cell runs again, the finished run is reported from the checkpoint repo and not trained again.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -124,6 +125,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 4 of 17 Nov, temperatures: `scripts/restore_data.py --roles router_train router_dev`, `scripts/restore_dumps.py --experts spunet cenet`, `scripts/fit_temperatures.py` (T = 2.21 and 1.94), `scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json`.
 - cell 4 of 17 Nov, router inputs: the router tests, `scripts/restore_data.py --roles router_train`, `scripts/restore_dumps.py --experts spunet cenet --roles router_train`, `scripts/fit_feature_stats.py`.
 - cell 4 of 17 Nov, stacking with seed 0: the router tests, the two restores, `scripts/fit_feature_stats.py` (now with the 38 log-probabilities), `scripts/train_stacking.py --method stacking` and `--method stacking_residual` (54.9% mIoU on `router_dev` each).
+- cell 4 of 17 Nov, stacking with seeds 1 and 2: the two restores, then `scripts/train_stacking.py --method stacking --seed 1`, `--seed 2`, `--method stacking_residual --seed 1`, `--seed 2` (over the three seeds: 54.9, 55.2, 55.1% for plain stacking and 54.9, 54.8, 54.9% for residual stacking).
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -173,6 +175,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
 | `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
 | `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
+| `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

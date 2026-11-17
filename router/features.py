@@ -82,6 +82,16 @@ def compute(log_q: list[torch.Tensor], xyz: torch.Tensor, intensity: torch.Tenso
     return torch.stack(columns, dim=1)
 
 
+def range_bin(xyz: torch.Tensor, edges: list[float]) -> torch.Tensor:
+    """Index of the range bin of every point, int64 (N,): bin i is [edges[i], edges[i+1]) of the 3D distance.
+
+    The same rule as eval/metrics.py `range_bin`, on the device of `xyz`.
+    """
+    distance = torch.sqrt((xyz.to(torch.float64) ** 2).sum(dim=1))
+    inner = torch.tensor(list(edges[1:-1]), dtype=torch.float64, device=xyz.device)
+    return torch.bucketize(distance, inner, right=True)
+
+
 def log_q_table(log_q: list[torch.Tensor]) -> torch.Tensor:
     """(N, K * C): ln q_k(c), expert after expert in the order of dumps.EXPERTS, classes in train-id order."""
     return torch.cat(log_q, dim=1)

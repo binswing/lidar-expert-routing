@@ -24,9 +24,9 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Per-expert temperatures (`router/temperature.py`, `scripts/fit_temperatures.py`) | fitted on `router_train` on molab, 17 Nov: T = 2.21 for SpUNet, 1.94 for CENet (both were too sure); on `router_dev` this takes SpUNet's ECE from 7.33% to 1.91% and CENet's from 7.94% to 1.00% (PLAN §16) |
 | Router inputs (`router/features.py`, `scripts/fit_feature_stats.py`) | done: the 13 inputs and their statistics on `router_train` (349,113,723 points), computed on molab on 17 Nov and stored with the checkpoints (PLAN §16) |
 | Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | three seeds each trained and scored on molab, 17 Nov. mIoU on `router_dev`: baseline 6 mean 55.1% (range over seeds 0.3), baseline 6b mean 54.9% (range 0.1), both below the best single expert (61.2%); no run ever predicts bicyclist, a class `router_train` does not contain (PLAN §16) |
-| Router (`router/models.py`, `losses.py`, `diagnostics.py`, `scripts/train_router.py`) | code written and tested on the laptop with made-up scans, 17 Nov; not yet run on molab |
+| Router (`router/models.py`, `losses.py`, `diagnostics.py`, `scripts/train_router.py`) | first run on molab, 17 Nov (λ_r = 0.5, τ = 1, seed 0; 1 of the 18 runs of the grid): **63.7% mIoU on `router_dev`**, against 63.6% for the plain average and 55.1% for stacking; 43.1% at 30 m and more, the highest of any method so far. One run, so nothing is decided (PLAN §16) |
 
-Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router is written but not yet trained on the real data.
+Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The first router run (one configuration, one seed) reached 63.7%; the other 17 runs of its grid are not run yet.
 
 ## Data protocol
 

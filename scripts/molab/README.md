@@ -109,6 +109,7 @@ What cells 4, 5 and 6 do now:
 - Besides the scores, the router run prints how much weight each expert got: over all points, per range bin, and split by which expert was right.
 - This run is one of the 18 of the plan's grid, so it is not repeated later. The other 17 take about 3 hours and will be a background job, started only once that is agreed in the chat.
 - If the notebook restarts and the cell runs again, the finished run is reported from the checkpoint repo and not trained again.
+- **Done on 17 Nov** (63.7% mIoU on `router_dev`; the stacking run was found in the repo, as it should be). Cell 4 keeps this content until the next task is agreed; running it again trains nothing.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -175,7 +176,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `13_router_inputs.ipynb` | mean and spread of the router's 13 inputs on `router_train`, 17 Nov |
 | `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
 | `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
-| `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (next, cell 4) |
+| `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

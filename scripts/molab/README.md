@@ -113,6 +113,7 @@ What cells 4, 5 and 6 do now:
 - Cell 5 shows whether the job is running, the last lines of its log, one line for every run that starts or ends (with its mIoU), and every start and end of the job.
 - Cell 6 prints the tables of every router run stored so far, from the checkpoint repo: the mIoU of each seed with the mean and range per setting, the other scores, the scores per range bin and per class, what the router does with its weights, and the training loss; the two stacking baselines are shown beside them. It can also be run while the job runs.
 - To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name grid --dir {PERSIST}/jobs", cwd=REPO)`.
+- **Done on 17 Nov:** all 18 runs are stored; the job ran 4.8 hours in one session. Cells 4 to 6 keep this content until the next task is agreed; running them again trains nothing.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -181,7 +182,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
 | `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
 | `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
-| `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (next, cells 4 to 6) |
+| `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (best mean 63.86% mIoU on `router_dev`), 17 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

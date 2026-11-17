@@ -190,7 +190,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
 | `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (best mean 63.86% mIoU on `router_dev`), 17 Nov |
 | `18_fixed_weight_baselines.ipynb` | baselines 4 and 5 fitted; exact `router_dev` scores of every method with fixed weights stored (plain average 63.65%, baselines 4 and 5 59.10% and 61.39%); the grid table with both comparisons, 18 Nov |
-| `19_baseline7.ipynb` | baseline 7 with three seeds and the re-fit of baseline 4, as a background job (next, cells 4 to 6) |
+| `19_baseline7.ipynb` | baseline 7 with three seeds (mean 62.14% mIoU on `router_dev`) and the re-fit of baselines 4 and 5 (59.62% and 61.39%) as a background job; the grid table with every baseline, 18 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

@@ -10,6 +10,11 @@ deterministic: full batch over every labelled point, LBFGS on the logits of the
 weights, from all logits 0, which is the mean of probabilities (baseline 2). So
 there is no seed; a second fit gives the same weights.
 
+A class with no labelled point in the fit data keeps the weights 1/K of the mean of
+probabilities (18 Nov, PLAN §16): no label says which expert to trust for it, and
+fitting it anyway only pushes its weights towards 0 or 1 without end (through the
+renormalisation), so the fit could never settle.
+
 router/fusion.py applies fitted weights to a scan with numpy; this module fits them
 (needs torch). The two compute the same distribution (tests/test_weights.py).
 """
@@ -20,6 +25,9 @@ from torch import nn
 
 METHODS = {"class_weights": "baseline 4, class-wise static weights", "global_weights": "baseline 5, global learned weights"}
 CHUNK = 2**21  # rows per piece when the NLL is summed: bounds the working memory, changes no result
+MAX_ITERATIONS = 300
+FIT_SETTINGS = {"max_iterations": MAX_ITERATIONS, "optimizer": "LBFGS, strong Wolfe line search, from all logits 0",
+                "classes_without_points": "weights fixed at 1/K, not fitted"}
 
 
 class ClassWeights(nn.Module):
@@ -28,14 +36,18 @@ class ClassWeights(nn.Module):
     def __init__(self, experts: int = 2, classes: int = 19):
         super().__init__()
         self.logits = nn.Parameter(torch.zeros(experts, classes, dtype=torch.float64))
+        self.register_buffer("fixed", torch.zeros(classes, dtype=torch.bool))   # classes whose weights stay 1/K
+
+    def used_logits(self) -> torch.Tensor:
+        return torch.where(self.fixed.unsqueeze(0), torch.zeros_like(self.logits), self.logits)
 
     def weights(self) -> torch.Tensor:
         """(K, C): a_kc."""
-        return torch.softmax(self.logits, dim=0)
+        return torch.softmax(self.used_logits(), dim=0)
 
     def log_prob(self, log_q: torch.Tensor) -> torch.Tensor:
         """(M, C) ln p from the experts' ln q, (M, K, C)."""
-        mixed = torch.logsumexp(torch.log_softmax(self.logits, dim=0).unsqueeze(0) + log_q, dim=1)
+        mixed = torch.logsumexp(torch.log_softmax(self.used_logits(), dim=0).unsqueeze(0) + log_q, dim=1)
         return torch.log_softmax(mixed, dim=1)
 
 
@@ -93,16 +105,23 @@ def mean_nll(model: nn.Module, logps: list[torch.Tensor], target: torch.Tensor, 
     return total / len(target)
 
 
-def fit(method: str, logps: list[torch.Tensor], target: torch.Tensor, temperatures: list[float], max_iter: int = 100,
-        chunk: int = CHUNK) -> dict:
+def fit(method: str, logps: list[torch.Tensor], target: torch.Tensor, temperatures: list[float],
+        max_iter: int = MAX_ITERATIONS, chunk: int = CHUNK, log=None) -> dict:
     """Fit the weights of `method` by NLL on every row.
 
     `logps` holds one (M, C) tensor per expert, as stored (float16 is fine), `target` (M,) int64 class ids
     (labelled points only), `temperatures` one T_k per expert. Returns the model, its weights as plain lists,
-    the mean NLL at the start (the mean of probabilities) and after the fit, and the number of evaluations.
+    the mean NLL at the start (the mean of probabilities) and after the fit, the number of evaluations and of
+    LBFGS iterations, whether the iterations reached `max_iter` (then the fit may not have settled), the largest
+    gradient at the end, and the classes whose weights were fixed. `log(line)`, if given, gets the NLL every
+    25 evaluations.
     """
     check(logps, target, temperatures)
     model = build(method, len(logps), logps[0].shape[1]).to(logps[0].device)
+    fixed = []
+    if method == "class_weights":
+        model.fixed = torch.bincount(target, minlength=logps[0].shape[1]) == 0
+        fixed = torch.nonzero(model.fixed).flatten().cpu().tolist()
     start = mean_nll(model, logps, target, temperatures, chunk)
     optimizer = torch.optim.LBFGS(model.parameters(), lr=1.0, max_iter=max_iter, tolerance_grad=1e-9, tolerance_change=1e-12,
                                   history_size=20, line_search_fn="strong_wolfe")
@@ -117,9 +136,18 @@ def fit(method: str, logps: list[torch.Tensor], target: torch.Tensor, temperatur
             part = nll_sum(model, logps, target, temperatures, i, i + chunk) / len(target)
             part.backward()
             total += part.detach()
+        if log is not None and evaluations % 25 == 0:
+            log(f"    {evaluations} evaluations: NLL {float(total):.6f}")
         return total
 
     optimizer.step(closure)
+    state = optimizer.state[model.logits]
+    iterations = int(state["n_iter"])
+    # LBFGS also stops after max_eval evaluations of the NLL (by default 1.25 times max_iter): that is a cap too
+    capped = iterations >= max_iter or int(state["func_evals"]) >= optimizer.defaults["max_eval"]
+    closure()                                                  # the gradient at the end
+    largest = float(model.logits.grad.abs().max())
     return {"model": model, "weights": model.weights().detach().cpu().tolist(), "nll_start": start,
             "nll_fitted": mean_nll(model, logps, target, temperatures, chunk), "points": len(target),
-            "evaluations": evaluations}
+            "evaluations": evaluations - 1, "iterations": iterations, "reached_cap": capped,
+            "largest_gradient": largest, "fixed_classes": fixed}

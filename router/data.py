@@ -25,6 +25,7 @@ class Frame:
     target: np.ndarray       # uint8 (N,), train ids 0..18; 255 = unlabeled
     logps: list[np.ndarray]  # per expert in the order of dumps.EXPERTS: float16 (N, 19), as stored
     lost_pixel: np.ndarray   # bool (N,), from the range expert
+    neighbours: object = None   # router/neighbours.py: Neighbours, for baseline 7 only; set after reading
 
     @property
     def name(self) -> str:

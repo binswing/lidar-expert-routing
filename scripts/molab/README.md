@@ -77,40 +77,47 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: baselines 4 and 5 fitted on router_train, and the exact router_dev scores of every method with fixed weights stored (PLAN §8, §16).
-# About 40 minutes (not measured); about 5 more in a new session, which first brings the files back.
-# Download the notebook afterwards as: 18_fixed_weight_baselines.ipynb
+# cell 4: the current task. Now: baseline 7 (AMVNet-style) with seeds 0, 1, 2 and the re-fit of baseline 4, as one background job (PLAN §8, §16).
+# The cell returns after about a minute (about 6 in a new session). The job takes about 2 to 3 hours (not measured).
+# Whenever cell 5 says "not running" before the job has ended with exit code 0, run this cell again: it carries on.
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_weights.py tests/test_fusion.py tests/test_router_grid.py tests/test_stacking.py", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_amvnet.py tests/test_weights.py tests/test_fusion.py tests/test_router_grid.py", cwd=REPO)
 sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
 sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet", cwd=REPO)
-sh(f"{PY} scripts/fit_weights.py", cwd=REPO)
-sh(f"{PY} scripts/eval_fusion.py --role router_dev --store", cwd=REPO)
-sh(f"{PY} scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json --weights results/router/weights.json --store", cwd=REPO)
-sh(f"{PY} scripts/router_grid.py --table", cwd=REPO)
+STEPS = "; ".join([
+    f"{PY} scripts/fit_weights.py",
+    f"{PY} scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json --weights results/router/weights.json --store --force",
+    f"{PY} scripts/train_amvnet.py --seed 0 --max-minutes 60",
+    f"{PY} scripts/train_amvnet.py --seed 1 --max-minutes 60",
+    f"{PY} scripts/train_amvnet.py --seed 2 --max-minutes 60",
+    f"{PY} scripts/router_grid.py --table"])
+sh(f"{PY} scripts/molab/job.py start --name baseline7 --dir {PERSIST}/jobs -- bash -c {shlex.quote(STEPS)}", cwd=REPO)
 ```
 
 ```python
-# cell 5: look at a background job. Now: no job is running (the router grid is done), so this cell does nothing.
+# cell 5: look at the background job. Run it whenever you want to see how far it is.
 INSTALLED
+sh(f"{PY} scripts/molab/job.py status --name baseline7 --dir {PERSIST}/jobs --lines 6", cwd=REPO)
+sh(f"grep -h -e '^=== ' -e 'LBFGS iterations' -e 'timing over' -e 'epoch 20/20' -e 'STOP' {PERSIST}/jobs/baseline7.log | tail -40", cwd=REPO)
 ```
 
 ```python
-# cell 6: a short task beside a background job. Now: nothing.
+# cell 6: once cell 5 shows "ended ..., exit code 0": everything the job printed. Reads a file only.
+# Then download the notebook as: 19_baseline7.ipynb
 INSTALLED
+sh(f"cat {PERSIST}/jobs/baseline7.log", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
 
-- No background job is running, so cells 5 and 6 are empty.
-- Cell 4:
-  1. runs the tests of the new code on molab;
-  2. puts the scans, labels and both experts' outputs of `router_train` and `router_dev` on the disk; in a session that still has them, both steps skip;
-  3. `scripts/fit_weights.py` fits baselines 4 (one weight per expert and class) and 5 (one weight per expert) on all labelled points of `router_train`, at the experts' temperatures, and stores the weights in the checkpoint repo as `router/weights.json`. It uses about 26 GB of GPU memory;
-  4. `scripts/eval_fusion.py --store`, twice, scores on all of `router_dev` everything with fixed weights: each expert, the two averages (first with the outputs as stored, then at the temperatures), and in the second call also baselines 4 and 5. Both results are stored in the checkpoint repo under `router/fusion/`, so the comparisons can use exact values instead of printed ones;
-  5. `scripts/router_grid.py --table` prints the router grid again, now with the second comparison of PLAN §6 (the router against the best baseline of any kind) worked out from those exact values.
-- If the notebook restarts and the cell runs again, the stored weights and results are reported from the checkpoint repo, not computed again.
-- **Done on 18 Nov.** Cell 4 keeps this content until the next task is agreed; running it again computes nothing.
+- Cell 4 runs the tests of the new code, restores the files (skipped in a session that still has them), and starts one background job, `baseline7`, which runs these steps one after another:
+  1. `scripts/fit_weights.py` fits baselines 4 and 5 again with the settings of 18 Nov: the two classes that `router_train` lacks keep equal weights, and the fit may take up to 300 iterations. About 10 to 30 minutes (not measured);
+  2. `scripts/eval_fusion.py ... --store --force` scores the methods with fixed weights at the temperatures on `router_dev` again, now with the new weights, and replaces the stored result. About 24 minutes;
+  3. `scripts/train_amvnet.py` three times, for seeds 0, 1 and 2: baseline 7 on `router_train`, scored on `router_dev`, each run stored in the checkpoint repo under `router/runs/amvnet-seed<N>/`. Each first finds the neighbours of the training scans (about a minute, not measured) and stops by itself if its training would take more than 60 minutes;
+  4. `scripts/router_grid.py --table`: the tables of the router grid with both comparisons, now including baseline 7.
+- The job keeps running when the cell has finished and the tab is closed. If the session ends, cell 5 says `not running`: run cell 4 again. Every step that is already stored is then reported instead of being done again; at most the step in progress is lost.
+- Cell 5 shows whether the job runs and its main lines. Cell 6 prints its whole log, which holds every result; run it at the end.
+- To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name baseline7 --dir {PERSIST}/jobs", cwd=REPO)`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -128,6 +135,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 4 of 17 Nov, router inputs: the router tests, `scripts/restore_data.py --roles router_train`, `scripts/restore_dumps.py --experts spunet cenet --roles router_train`, `scripts/fit_feature_stats.py`.
 - cell 4 of 17 Nov, stacking with seed 0: the router tests, the two restores, `scripts/fit_feature_stats.py` (now with the 38 log-probabilities), `scripts/train_stacking.py --method stacking` and `--method stacking_residual` (54.9% mIoU on `router_dev` each).
 - cell 4 of 17 Nov, stacking with seeds 1 and 2: the two restores, then `scripts/train_stacking.py --method stacking --seed 1`, `--seed 2`, `--method stacking_residual --seed 1`, `--seed 2` (over the three seeds: 54.9, 55.2, 55.1% for plain stacking and 54.9, 54.8, 54.9% for residual stacking).
+- cell 4 of 18 Nov, baselines 4 and 5 and the stored fusion results: the tests, the two restores, `scripts/fit_weights.py`, `scripts/eval_fusion.py --role router_dev --store`, the same with `--temperatures ... --weights ... --store`, `scripts/router_grid.py --table` (baselines 4 and 5: 59.10% and 61.39% mIoU on `router_dev`).
 - cells 4 to 6 of 17 Nov, the router grid: the router and grid tests, the two restores, then `scripts/molab/job.py start --name grid --dir {PERSIST}/jobs -- {PY} scripts/router_grid.py` (17 runs in 4.8 h as a background job), `job.py status --name grid` in cell 5 and `scripts/router_grid.py --table` in cell 6 (best mean 63.86% mIoU on `router_dev`).
 - cell 4 of 17 Nov, the first router run: the router and stacking tests, the two restores, `scripts/train_stacking.py --method stacking` (reported from the checkpoint repo; nothing trained), `scripts/train_router.py --lambda-route 0.5 --tau 1` (63.7% mIoU on `router_dev`).
 
@@ -182,6 +190,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
 | `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (best mean 63.86% mIoU on `router_dev`), 17 Nov |
 | `18_fixed_weight_baselines.ipynb` | baselines 4 and 5 fitted; exact `router_dev` scores of every method with fixed weights stored (plain average 63.65%, baselines 4 and 5 59.10% and 61.39%); the grid table with both comparisons, 18 Nov |
+| `19_baseline7.ipynb` | baseline 7 with three seeds and the re-fit of baseline 4, as a background job (next, cells 4 to 6) |
 
 `scripts/molab/result/` is git-ignored.
 

@@ -24,6 +24,7 @@ import datetime
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,7 +33,7 @@ import torch
 
 from eval import metrics
 from protocol import class_weights, dumps, splits
-from router import data, features, files, models, runs, training
+from router import data, features, files, models, neighbours, runs, training
 from scripts import hf_store
 from scripts._common import results_dir, write_json
 
@@ -154,13 +155,14 @@ def base_recipe(args: argparse.Namespace, setup: Setup, method: str, model: str,
 
 
 def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, title: str, recipe: dict,
-            make_objective, make_observer=None, show_extra=None) -> int:
+            make_objective, make_observer=None, show_extra=None, with_neighbours: bool = False) -> int:
     """Train and score one run, or report it from the checkpoint repo if it is already there.
 
     `title` names the method and its settings in the printed lines. `make_objective(class_weights)` returns
     the loss of one scan (router/training.py). `make_observer()`, if given, returns an object whose
     `add(model, points, pred)` sees every scored dev scan and whose `report()` is added to the run's report;
-    `show_extra(report)` prints that part.
+    `show_extra(report)` prints that part. With `with_neighbours` every scan also gets its disputed points and
+    their nearest neighbours (router/neighbours.py), found in the reading threads; baseline 7 needs them.
     """
     train_frames, dev_frames, sample = setup.train_frames, setup.dev_frames, setup.sample
     recipe_sha = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()
@@ -193,11 +195,32 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
     standardiser = training.Standardiser.from_stats(setup.stats, device)
     weights = torch.tensor(class_weights.log_weights(TRAIN_ROLE), dtype=torch.float32, device=device)
 
+    found: dict[str, neighbours.Neighbours] = {}   # baseline 7: the neighbours of every training scan, found once
+
     def load(name: str) -> data.Frame:
-        return data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name))
+        frame = data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name))
+        if with_neighbours:
+            frame.neighbours = found.get(name) or neighbours.of_frame(frame.xyz, frame.logps, scale)
+        return frame
 
     def to_points(frame: data.Frame) -> training.Points:
         return training.points_of(frame, scale, standardiser, device)
+
+    if with_neighbours:
+        # every scan is read 20 times in training; its neighbours are found once, with many threads, and kept as int32
+        started = time.time()
+
+        def search(name: str) -> tuple[str, neighbours.Neighbours]:
+            frame = data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name))
+            result = neighbours.of_frame(frame.xyz, frame.logps, scale)
+            return name, neighbours.Neighbours(result.rows.astype(np.int32), result.index.astype(np.int32))
+
+        with ThreadPoolExecutor(max_workers=max(1, 2 * args.workers)) as pool:
+            found.update(pool.map(search, train_frames))
+        rows = sum(len(item.rows) for item in found.values())
+        print(f"disputed points of the {len(train_frames)} training scans and their {neighbours.K} nearest neighbours "
+              f"found in {time.time() - started:.0f} s: {rows:,} points, "
+              f"{sum(item.rows.nbytes + item.index.nbytes for item in found.values()) / 2**30:.2f} GiB kept", flush=True)
 
     torch.manual_seed(args.seed)
     model = models.build(method).to(device)

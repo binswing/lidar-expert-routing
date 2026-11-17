@@ -170,18 +170,21 @@ def main() -> int:
             return 1
         found = hf_store.check("checkpoints", write=True)
         print(f"checkpoint repo: {found['repo']} (private, writable)", flush=True)
-        if f"{folder}/report.json" in set(hf_store.listing("checkpoints")) and not args.force:
+        if f"{folder}/report.json" in set(hf_store.listing("checkpoints")):
             stored = json.loads(hf_store.download("checkpoints", f"{folder}/report.json", results_dir("eval") / "_repo")
                                 .read_text(encoding="utf-8"))
-            if stored.get("recipe_sha256") != recipe_sha:
-                changed = sorted(key for key in recipe if stored.get("recipe", {}).get(key) != recipe[key])
+            if stored.get("recipe_sha256") == recipe_sha:      # also with --force: there is nothing to replace
+                print(f"\n(already in the checkpoint repo under {folder}/, stored {stored.get('finished_utc')}; "
+                      "nothing was computed)")
+                show(stored, cfg)
+                return 0
+            changed = sorted(key for key in recipe if stored.get("recipe", {}).get(key) != recipe[key])
+            if not args.force:
                 print(f"STOP: the checkpoint repo holds {folder}/ with another recipe (different: {changed}). "
                       "Give --force to replace it.")
                 return 1
-            print(f"\n(already in the checkpoint repo under {folder}/, stored {stored.get('finished_utc')}; "
-                  "nothing was computed)")
-            show(stored, cfg)
-            return 0
+            print(f"the checkpoint repo holds {folder}/ with another recipe (different: {changed}); it is replaced (--force)",
+                  flush=True)
 
     edges, n_bins = cfg["range_bins"], len(cfg["range_bins"]) - 1
     evaluators = {name: metrics.Evaluator(per_frame=True) for name in methods}

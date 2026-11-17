@@ -280,7 +280,7 @@ def test_the_second_comparison_takes_the_best_baseline_of_any_kind(world, monkey
                           "      54.60   0.00  baseline 1, cenet alone",
                           "  not in the checkpoint repo yet, so not among the candidates: baseline 2, mean of probabilities, "
                           "T_k; baseline 3, mean of log-probabilities, T_k; baseline 4, class-wise weights, T_k; baseline 5, "
-                          "global weights, T_k; baseline 7, AMVNet-style"]
+                          "global weights, T_k; amvnet (baseline 7)"]
     assert lines[9] == "  best baseline so far: baseline 2, mean of probabilities, T = 1, mean 63.60%"
     assert lines[10] == ("  mean(router) - mean(baseline) = -0.50 points; the larger of the two ranges = 0.20 points; "
                          "the difference is NOT larger than that range")
@@ -293,7 +293,7 @@ def test_the_second_comparison_takes_the_best_baseline_of_any_kind(world, monkey
     assert sum("spunet alone" in line for line in lines) == 1                   # a single expert appears once
     assert lines[2] == "      63.40   0.00  baseline 5, global weights, T_k"
     assert "      63.05   0.00  baseline 4, class-wise weights, T_k" in lines
-    assert "  not in the checkpoint repo yet, so not among the candidates: baseline 7, AMVNet-style" in lines
+    assert "  not in the checkpoint repo yet, so not among the candidates: amvnet (baseline 7)" in lines
     assert ("  mean(router) - mean(baseline) = -0.30 points; the larger of the two ranges = 0.20 points; "
             "the difference is NOT larger than that range") in lines
 
@@ -309,6 +309,26 @@ def test_the_second_comparison_takes_the_best_baseline_of_any_kind(world, monkey
     assert run(monkeypatch, "--table") == 0
     lines = second_part(capsys.readouterr().out)
     assert not any("stacking (baseline 6)" in line for line in lines[2:9]) and "best baseline so far: baseline 5" in lines[-2]
+
+
+def test_baseline_7_is_a_candidate_of_the_second_comparison_but_never_the_stacking_of_the_first(world, monkeypatch, capsys):
+    for run_ in runs.grid():
+        world.put(run_["name"], report(made_up_miou(run_["lambda_route"], run_["tau"], run_["seed"]), seed=run_["seed"]))
+    put_stacking(world)
+    put_fusion(world, "as-stored", **AS_STORED)
+    put_fusion(world, "temperatures", **WITH_T)
+    for seed, miou in enumerate((0.640, 0.642, 0.641)):          # above the router and every other baseline
+        world.put(f"amvnet-seed{seed}", report(miou, seed=seed, method="amvnet"))
+    assert run(monkeypatch, "--table") == 0
+    out = capsys.readouterr().out
+    row = next(line for line in out.splitlines() if line.startswith("  amvnet (baseline 7) "))
+    assert row.split("|")[1:3] == ["   64.00   64.20   64.10 ", "   64.10    0.20 "]
+    assert "stacking with the higher mean: stacking (baseline 6), mean 55.07%, range 0.30" in out   # not baseline 7
+    lines = second_part(out)
+    assert lines[2] == "      64.10   0.20  amvnet (baseline 7)" and not any("not in the checkpoint repo yet" in l for l in lines)
+    assert "  best baseline so far: amvnet (baseline 7), mean 64.10%" in lines
+    assert ("  mean(router) - mean(baseline) = -1.00 points; the larger of the two ranges = 0.20 points; "
+            "the difference is NOT larger than that range") in lines
 
 
 def test_a_failed_run_does_not_stop_the_job_but_two_in_a_row_do(world, monkeypatch, capsys):

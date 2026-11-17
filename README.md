@@ -26,6 +26,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Stacking baselines 6 and 6b (`router/losses.py`, `models.py`, `training.py`, `scripts/train_stacking.py`) | three seeds each trained and scored on molab, 17 Nov. mIoU on `router_dev`: baseline 6 mean 55.1% (range over seeds 0.3), baseline 6b mean 54.9% (range 0.1), both below the best single expert (61.2%); no run ever predicts bicyclist, a class `router_train` does not contain (PLAN §16) |
 | Router (`router/models.py`, `losses.py`, `diagnostics.py`, `scripts/train_router.py`) | all 18 runs of the grid (6 settings × 3 seeds) trained on molab, 17 Nov: **63.67% to 63.86% mIoU on `router_dev`** by setting; the best is λ_r = 1, τ = 1, 63.86% (range over seeds 0.07), against 63.6% for the plain average and 55.06% for stacking; nothing is decided before Gate 2 (PLAN §16) |
 | Baselines 4 and 5, class-wise and global weights (`router/weights.py`, `scripts/fit_weights.py`) and the exact stored scores of every method with fixed weights (`scripts/eval_fusion.py --store`) | fitted and scored on molab, 18 Nov: **baseline 4 59.10% and baseline 5 61.39% mIoU on `router_dev`**, both below the plain average; exact values of every method with fixed weights stored (plain average 63.65%) (PLAN §16) |
+| Baseline 7, AMVNet-style refinement (`router/neighbours.py`, `scripts/train_amvnet.py`) | code written and tested on the laptop, 18 Nov; not yet run on molab (a re-fit of baseline 4 is in the same job) |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), class-wise and global learned weights (baselines 4 and 5) 59.1% and 61.4%, the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router's grid of 6 settings × 3 seeds gives 63.67% to 63.86% per setting (best: 63.86%, with a range over seeds of 0.07), slightly above the plain average and far above stacking; the comparison with the best baseline is decided at Gate 2.
 
@@ -108,7 +109,7 @@ All use the same two experts and the same splits. Learned baselines train on `ro
    - 4 and 5 are fitted once by NLL on `router_train`, at the experts' temperatures. The fit is deterministic, so they have no seeds (PLAN §16, 17 Nov).
 6. **Stacking MLP (the key control):** sees both experts' log-probabilities plus every router input, has more capacity than the router, and uses the same loss, optimizer, epochs and seeds.
    - **6b, residual stacking:** the same MLP added as a correction on top of the mean of log-probabilities, meant to keep the two classes that `router_train` lacks. It did not, with any of the three seeds: like plain stacking it never predicts bicyclist (PLAN §16, 17 Nov).
-7. AMVNet-style refinement (simplified).
+7. AMVNet-style refinement (simplified): where the two experts disagree, a small head looks at the point's 15 nearest neighbours; elsewhere the experts' geometric mean is kept.
 8. Calibration baselines: global temperature scaling and depth-aware scaling (DeptS).
 
 ## Metrics
@@ -187,14 +188,14 @@ The remaining steps are added as they are built: pack the data, train the two ex
                                         eval_fusion.py, fit_temperatures.py, fit_feature_stats.py, train_stacking.py,
                                         train_router.py (both on _fusion_run.py),
                                         router_grid.py (the 18 runs of the router grid as one job, and their tables),
-                                        fit_weights.py (baselines 4 and 5)
+                                        fit_weights.py (baselines 4 and 5), train_amvnet.py (baseline 7)
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);
                                         losses.py (L_seg, L_route, L_bal), models.py (the stacking baselines and the router),
                                         training.py (the loop), diagnostics.py (what the router does with its weights),
                                         runs.py (the runs of the grid; mean and range over seeds),
-                                        weights.py (the fit of baselines 4 and 5)
+                                        weights.py (the fit of baselines 4 and 5), neighbours.py (baseline 7)
     eval/                               metrics
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

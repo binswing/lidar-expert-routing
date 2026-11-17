@@ -14,8 +14,9 @@ it. With --frames-per-role the fit uses a sample of the split: for tests only,
 never uploaded.
 
 Safe to repeat: if the checkpoint repo already holds weights for these expert
-checkpoints and temperatures, they are fetched and nothing is fitted (--force fits
-again). Needs the scans' labels and both experts' outputs on disk; uses the GPU if
+checkpoints and temperatures, fitted with the settings of router/weights.py
+(FIT_SETTINGS), they are fetched and nothing is fitted (--force fits again). Weights
+fitted with other settings are fitted again and replaced. Needs the scans' labels and both experts' outputs on disk; uses the GPU if
 there is one (both experts' outputs for router_train take about 26 GB there).
 """
 from __future__ import annotations
@@ -52,6 +53,17 @@ def show(fitted: dict) -> None:
     print(f"{weights.METHODS['class_weights']}: NLL {per_class['nll_start']:.4f} at the start -> {per_class['nll_fitted']:.4f} | "
           f"{per_class['evaluations']} evaluations, {per_class['seconds']:.0f} s")
     names = metrics.load_config()["class_names"]
+    for method in ("global_weights", "class_weights"):
+        entry = fitted[method]
+        if "iterations" in entry:
+            print(f"  {method}: {entry['iterations']} LBFGS iterations of at most "
+                  f"{fitted.get('fit_settings', {}).get('max_iterations')}"
+                  + (" (THE CAP WAS REACHED: the fit may not have settled)" if entry["reached_cap"] else "")
+                  + f"; largest gradient at the end {entry['largest_gradient']:.2e}")
+    fixed = per_class.get("fixed_classes") or []
+    if fixed:
+        print("  classes without a labelled point in " + fitted["role"] + ", whose weights stay at 1/2: "
+              + ", ".join(names[c] for c in fixed))
     print(f"  weight on {first} per class (the other expert has 1 minus this):")
     values = per_class["weights"][first]
     for row in range(0, len(names), 5):
@@ -94,6 +106,8 @@ def main() -> int:
         if files.WEIGHTS in set(hf_store.listing("checkpoints")) and not args.force:
             stored_file = hf_store.download("checkpoints", files.WEIGHTS, results_dir("router").parent)
             stored, refusal = files.read_weights(stored_file, sources, temperatures)
+            if refusal is None and stored.get("fit_settings") != weights.FIT_SETTINGS:
+                refusal = "fitted with other settings than those of router/weights.py"
             if refusal is None and not stored.get("sample_only"):
                 print("\n=== the checkpoint repo already holds the weights of baselines 4 and 5 for these checkpoints and "
                       "temperatures; nothing was fitted ===")
@@ -117,13 +131,15 @@ def main() -> int:
     print(f"  {len(target):,} labelled points of both experts loaded in {time.time() - started:.0f} s", flush=True)
     scale = [temperatures[expert] for expert in dumps.EXPERTS]
     fitted = {"sample_only": sample, "role": ROLE, "frames": len(frames), "points": len(target), "sources": sources,
-              "temperatures": temperatures, "device": device,
+              "temperatures": temperatures, "device": device, "fit_settings": weights.FIT_SETTINGS,
               "fitted_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     for method in ("global_weights", "class_weights"):
         started = time.time()
-        result = weights.fit(method, logps, target, scale)
+        result = weights.fit(method, logps, target, scale, log=lambda line: print(line, flush=True))
         fitted[method] = {"weights": dict(zip(dumps.EXPERTS, result["weights"])), "nll_start": result["nll_start"],
                           "nll_fitted": result["nll_fitted"], "evaluations": result["evaluations"],
+                          "iterations": result["iterations"], "reached_cap": result["reached_cap"],
+                          "largest_gradient": result["largest_gradient"], "fixed_classes": result["fixed_classes"],
                           "seconds": round(time.time() - started, 1)}
         print(f"  {method}: NLL {result['nll_start']:.4f} -> {result['nll_fitted']:.4f}, {result['evaluations']} evaluations, "
               f"{time.time() - started:.0f} s", flush=True)

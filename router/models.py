@@ -35,7 +35,9 @@ from router import features
 
 STACKING_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + len(features.NAMES)   # 38 + 13
 STACKING_METHODS = ("stacking", "stacking_residual")
-METHODS = (*STACKING_METHODS, "router")
+METHODS = (*STACKING_METHODS, "router", "amvnet")
+HEAD_POINT_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + 4       # both q_k, xyz / 10 m, intensity: 42
+HEAD_NEIGHBOUR_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + 3   # both q_k of the neighbour, its offset in m: 41
 
 
 class Stacking(nn.Module):
@@ -85,11 +87,45 @@ class Router(nn.Module):
         return self(points.inputs, points.log_q)
 
 
+class AMVNetHead(nn.Module):
+    """Baseline 7, AMVNet-style refinement (PLAN §8; router/neighbours.py).
+
+    Where the experts agree, the prediction is their renormalised geometric mean at the
+    temperatures, softmax(mean_k ln q_k). A disputed point goes to the head: a shared
+    MLP reads each of its 15 neighbours (both experts' distributions and the offset to
+    the point), a max-pool over the neighbours keeps the largest value of every
+    feature, and one linear layer turns the point's own inputs and the pooled features
+    into 19 class scores.
+    """
+
+    def __init__(self, hidden: int = 64, classes: int = dumps.NUM_CLASSES):
+        super().__init__()
+        self.shared = nn.Sequential(nn.Linear(HEAD_NEIGHBOUR_INPUTS, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
+        self.fc = nn.Linear(HEAD_POINT_INPUTS + hidden, classes)
+
+    def head(self, point_input: torch.Tensor, neighbour_input: torch.Tensor) -> torch.Tensor:
+        """ln p of the disputed points, (H, classes), from (H, 42) and (H, k, 41)."""
+        pooled = self.shared(neighbour_input).max(dim=1).values
+        return torch.log_softmax(self.fc(torch.cat([point_input, pooled], dim=1)), dim=1)
+
+    def log_prob(self, points) -> torch.Tensor:
+        """ln p for the points of a scan; the points must carry the head's inputs (router/training.py: Points)."""
+        if points.head is None:
+            raise ValueError("baseline 7 needs the disputed points and their neighbours: build the points with them")
+        out = torch.log_softmax(points.base, dim=1)
+        if len(points.head_input):
+            out = out.clone()
+            out[points.head] = self.head(points.head_input, points.neighbour_input)
+        return out
+
+
 def build(method: str) -> nn.Module:
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}'; expected one of {METHODS}")
     if method == "router":
         return Router()
+    if method == "amvnet":
+        return AMVNetHead()
     return Stacking(residual=method == "stacking_residual")
 
 

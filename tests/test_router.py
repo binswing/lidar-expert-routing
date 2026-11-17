@@ -127,7 +127,7 @@ def test_the_balance_loss_pulls_a_dropped_expert_back():
 # ---------------------------------------------------------------------------- the model
 
 def test_the_router_has_the_planned_shape_and_starts_as_the_mean_of_probabilities():
-    assert models.METHODS == ("stacking", "stacking_residual", "router")
+    assert models.METHODS == ("stacking", "stacking_residual", "router", "amvnet")
     torch.manual_seed(0)
     router = models.build("router")
     assert models.parameter_count(router) == (13 * 64 + 64) + (64 * 64 + 64) + (64 * 2 + 2) == 5_186

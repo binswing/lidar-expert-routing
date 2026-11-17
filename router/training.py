@@ -51,6 +51,10 @@ class Points:
     target: torch.Tensor   # (N,) int64 train ids; 255 = unlabeled
     log_q: torch.Tensor | None = None       # (N, K, 19) ln q_k of every expert at its temperature, not standardised
     range_bin: torch.Tensor | None = None   # (N,) int64, the range bin of the point (see range_edges)
+    # baseline 7 only: which points are disputed, and the head's inputs for those points, in the order of the points
+    head: torch.Tensor | None = None             # (N,) bool
+    head_input: torch.Tensor | None = None       # (H, 42) both q_k, xyz / 10 m, intensity
+    neighbour_input: torch.Tensor | None = None  # (H, k, 41) both q_k of each neighbour, its offset from the point in m
 
     @property
     def inputs(self) -> torch.Tensor:
@@ -67,15 +71,40 @@ def points_of(frame: data.Frame, temperatures: list[float], standardiser: Standa
     x = torch.cat([features.standardise(features.log_q_table(log_q), standardiser.log_q_mean, standardiser.log_q_std),
                    features.standardise(inputs, standardiser.inputs_mean, standardiser.inputs_std)], dim=1)
     target = torch.from_numpy(frame.target.astype(np.int64)).to(device)
-    return Points(x, torch.stack(log_q).mean(dim=0), target, torch.stack(log_q, dim=1),
-                  features.range_bin(xyz, list(range_edges())))
+    points = Points(x, torch.stack(log_q).mean(dim=0), target, torch.stack(log_q, dim=1),
+                    features.range_bin(xyz, list(range_edges())))
+    if frame.neighbours is not None:
+        add_head_inputs(points, frame.neighbours, xyz, torch.from_numpy(frame.intensity).to(device))
+    return points
+
+
+XYZ_SCALE = 10.0   # metres per unit of the head's xyz input
+
+
+def add_head_inputs(points: Points, neighbours, xyz: torch.Tensor, intensity: torch.Tensor) -> None:
+    """Fill in the inputs of baseline 7's head for the disputed points (router/neighbours.py: Neighbours)."""
+    rows = torch.from_numpy(np.asarray(neighbours.rows, dtype=np.int64)).to(xyz.device)
+    index = torch.from_numpy(np.asarray(neighbours.index, dtype=np.int64)).to(xyz.device)
+    if len(rows) > 1 and not bool((rows[1:] > rows[:-1]).all()):
+        raise ValueError("the disputed points must be given in increasing order of their index")
+    q = torch.exp(points.log_q)                                            # (N, K, 19)
+    head = torch.zeros(len(points.target), dtype=torch.bool, device=xyz.device)
+    head[rows] = True
+    point_input = torch.cat([q[rows].flatten(1), xyz[rows] / XYZ_SCALE, intensity[rows].unsqueeze(1)], dim=1)
+    neighbour_input = torch.cat([q[index].flatten(2), xyz[index] - xyz[rows].unsqueeze(1)], dim=2)
+    points.head, points.head_input, points.neighbour_input = head, point_input.float(), neighbour_input.float()
 
 
 def labelled(points: Points, ignore: int = 255) -> Points:
     keep = points.target != ignore
-    return Points(points.x[keep], points.base[keep], points.target[keep],
-                  None if points.log_q is None else points.log_q[keep],
-                  None if points.range_bin is None else points.range_bin[keep])
+    out = Points(points.x[keep], points.base[keep], points.target[keep],
+                 None if points.log_q is None else points.log_q[keep],
+                 None if points.range_bin is None else points.range_bin[keep])
+    if points.head is not None:
+        among_head = keep[points.head]          # the disputed points that are labelled, in the order of the points
+        out.head, out.head_input, out.neighbour_input = (points.head[keep], points.head_input[among_head],
+                                                         points.neighbour_input[among_head])
+    return out
 
 
 def segmentation_objective(class_weights: torch.Tensor):
@@ -149,7 +178,7 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, objective, 
                 for key, value in parts.items():
                     sums[key] = sums.get(key, 0.0) + value
             frames_done += len(batch)
-            if total is not None:
+            if total is not None and total.requires_grad:   # baseline 7: a step may hold no disputed labelled point
                 optimizer.zero_grad()
                 (total / len(batch)).backward()
                 optimizer.step()

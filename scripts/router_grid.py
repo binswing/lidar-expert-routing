@@ -117,8 +117,8 @@ def show(listing: set[str], seeds: tuple[int, ...], folder: Path) -> bool:
             if found:
                 configurations[(lambda_route, tau)] = found
     summaries = {key: runs.over_seeds(found) for key, found in configurations.items()}
-    baselines = {}
-    for method in runs.STACKING:
+    baselines = {}   # every learned baseline with at least one stored seed
+    for method in runs.LEARNED:
         found = fetch([f"{method}-seed{seed}" for seed in seeds], listing, folder)
         if found:
             baselines[method] = runs.over_seeds({report["seed"]: report for report in found.values()})
@@ -143,7 +143,7 @@ def show(listing: set[str], seeds: tuple[int, ...], folder: Path) -> bool:
     for (lambda_route, tau), summary in summaries.items():
         row(f"router, lambda_route {lambda_route:g}, tau {tau:g}", summary)
     for method, summary in baselines.items():
-        row(f"{method} ({runs.STACKING[method]})", summary)
+        row(f"{method} ({runs.LEARNED[method]})", summary)
 
     columns = list(summaries)
     head = "".join(f"{f'{lambda_route:g}/{tau:g}':>10}" for lambda_route, tau in columns)
@@ -202,7 +202,7 @@ def show(listing: set[str], seeds: tuple[int, ...], folder: Path) -> bool:
              else f" among the {len(complete)} configurations that have all seeds so far")
     print(f"highest mean mIoU{among}: lambda_route {winner[0]:g}, tau {winner[1]:g}: mean {100 * miou['mean']:.2f}%, "
           f"range {100 * miou['range']:.2f} over {len(seeds)} seeds")
-    stacking = runs.best(baselines, seeds)
+    stacking = runs.best({method: summary for method, summary in baselines.items() if method in runs.STACKING}, seeds)
     if stacking is None:
         print("the stacking baselines do not have all seeds in the checkpoint repo, so the rule of PLAN section 6 is not worked out")
     else:
@@ -229,7 +229,7 @@ def second(router: dict, baselines: dict, listing: set[str], seeds: tuple[int, .
     candidates = runs.fixed_candidates(fixed)
     for method, summary in baselines.items():
         if set(summary["miou"]["values"]) == set(seeds):
-            candidates[f"{method} ({runs.STACKING[method]})"] = summary
+            candidates[f"{method} ({runs.LEARNED[method]})"] = summary
     print("  candidates on router_dev: mean mIoU (%) and range over the seeds (0 for a baseline without seeds)")
     for label, summary in sorted(candidates.items(), key=lambda item: -item[1]["miou"]["mean"]):
         print(f"    {100 * summary['miou']['mean']:7.2f} {100 * summary['miou']['range']:6.2f}  {label}")

@@ -360,6 +360,9 @@ def test_a_stored_result_is_kept_once_and_reported_when_asked_again(world, repo,
     assert "another recipe (different: ['weights_sha256'])" in capsys.readouterr().out and len(uploads) == 1
     assert run(monkeypatch, *whole(tmp), "--temperatures", temperatures, "--weights", changed, "--store", "--force") == 0
     assert len(uploads) == 2 and json.loads((folder / stored / "report.json").read_text())["methods"]["class_weights"]["miou"] < 1
+    assert "it is replaced (--force)" in capsys.readouterr().out
+    assert run(monkeypatch, *whole(tmp), "--temperatures", temperatures, "--weights", changed, "--store", "--force") == 0
+    assert "(already in the checkpoint repo" in capsys.readouterr().out and len(uploads) == 2   # --force again: same recipe
 
     assert run(monkeypatch, *whole(tmp), "--store") == 0                                  # without temperatures: its own folder
     assert uploads[-1][1][0].startswith("router/fusion/router_dev-as-stored/") and len(uploads) == 3

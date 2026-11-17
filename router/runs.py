@@ -17,6 +17,7 @@ TAU = (0.25, 1.0)
 SEEDS = (0, 1, 2)
 LAMBDA_BALANCE, BALANCE_FLOOR = 0.1, 0.5   # the plan's defaults
 STACKING = {"stacking": "baseline 6", "stacking_residual": "baseline 6b"}
+LEARNED = {**STACKING, "amvnet": "baseline 7"}   # the learned baselines stored as runs under router/runs/<method>-seed<N>/
 # the methods with fixed weights, stored by scripts/eval_fusion.py --store under router/fusion/<role>-<variant>/
 FUSION_FOLDER = "router/fusion"
 FUSION_VARIANTS = {"as-stored": "T = 1", "temperatures": "T_k"}
@@ -27,7 +28,7 @@ EXPECTED = {   # every baseline the second comparison of PLAN §6 looks at, and 
     **{f"{FIXED[method]}{'' if method in ('spunet', 'cenet') else ', ' + FUSION_VARIANTS[variant]}": None
        for method in FIXED for variant in FUSION_VARIANTS
        if not (method in ("class_weights", "global_weights") and variant == "as-stored")},
-    "stacking (baseline 6)": None, "stacking_residual (baseline 6b)": None, "baseline 7, AMVNet-style": None}
+    **{f"{method} ({label})": None for method, label in LEARNED.items()}}
 LOSS_PARTS = ("loss", "cross_entropy", "lovasz", "route", "balance")   # in the epoch records of a run
 
 

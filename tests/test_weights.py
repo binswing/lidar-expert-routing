@@ -105,6 +105,24 @@ def test_the_fit_is_deterministic_and_does_not_depend_on_the_pieces_or_the_float
     assert np.allclose(first["weights"], scaled["weights"], atol=1e-6)
 
 
+def test_a_class_without_points_keeps_equal_weights_and_the_cap_is_reported():
+    logps = experts(5_000, seed=6)
+    target = draw(torch.exp(logps[0]), seed=7)
+    target[target == 3] = 0                                     # class 3 has no point now
+    result = weights.fit("class_weights", logps, target, [1.0, 1.0])
+    fitted = np.array(result["weights"])
+    assert result["fixed_classes"] == [3] and fitted[0, 3] == 0.5 and fitted[1, 3] == 0.5
+    assert all(fitted[0, c] != 0.5 for c in (0, 1, 2, 4))
+    assert result["reached_cap"] is False and result["iterations"] < weights.MAX_ITERATIONS
+    assert result["largest_gradient"] < 1e-5                    # it settled
+    short = weights.fit("class_weights", logps, target, [1.0, 1.0], max_iter=2)
+    assert short["reached_cap"] is True and short["iterations"] <= 2
+    assert weights.fit("global_weights", logps, target, [1.0, 1.0])["fixed_classes"] == []
+    lines = []
+    weights.fit("class_weights", logps, target, [1.0, 1.0], log=lines.append)
+    assert lines and lines[0].startswith("    25 evaluations: NLL ")
+
+
 def test_bad_input_is_refused():
     logps = experts(10)
     target = torch.zeros(10, dtype=torch.int64)
@@ -156,6 +174,11 @@ def test_a_fit_on_samples_is_written_and_never_uploaded(world, monkeypatch, caps
     # cenet is the right expert for road, spunet for building and vegetation: the class-wise weights say so
     on_spunet = per_class["weights"]["spunet"]
     assert on_spunet[8] < 0.5 and on_spunet[12] > 0.5 and on_spunet[14] > 0.5
+    # the 16 classes the synthetic scans do not contain keep the weights of the mean of probabilities
+    assert per_class["fixed_classes"] == [c for c in range(fusion_world.C) if c not in (8, 12, 14)]
+    assert all(on_spunet[c] == 0.5 for c in per_class["fixed_classes"])
+    assert fitted["fit_settings"] == weights.FIT_SETTINGS and per_class["reached_cap"] in (True, False)
+    assert "whose weights stay at 1/2: car, bicycle" in out and "LBFGS iterations of at most 300" in out
     stored, refusal = files.read_weights(tmp / "results" / "router" / "weights.json", fusion_world.SOURCE, fusion_world.T)
     assert refusal is None and stored == fitted
     assert uploads == [] and "a fit on a sample is never uploaded" in out and "weight on spunet per class" in out
@@ -174,6 +197,15 @@ def test_a_real_fit_is_uploaded_once_and_then_reused(world, monkeypatch, capsys)
     assert run(monkeypatch, *real_fitting) == 0                             # the cell runs again
     out = capsys.readouterr().out
     assert "already holds the weights of baselines 4 and 5" in out and len(uploads) == 1
+    # weights stored with other fit settings (as on 18 Nov, before the re-fit) are fitted again and replaced
+    stored = json.loads((repo / "router" / "weights.json").read_text())
+    del stored["fit_settings"]
+    (repo / "router" / "weights.json").write_text(json.dumps(stored))
+    assert run(monkeypatch, *real_fitting) == 0
+    out = capsys.readouterr().out
+    assert "cannot be used (fitted with other settings than those of router/weights.py)" in out and len(uploads) == 2
+    assert run(monkeypatch, *real_fitting) == 0 and len(uploads) == 2       # and then reused
+    capsys.readouterr()
     # other temperatures: the stored weights no longer fit, so the weights are fitted again
     other = tmp / "other_temperatures.json"
     content = json.loads(real[5].read_text())
@@ -181,7 +213,7 @@ def test_a_real_fit_is_uploaded_once_and_then_reused(world, monkeypatch, capsys)
     other.write_text(json.dumps(content))
     assert run(monkeypatch, *real[:4], "--temperatures", other, "--workers", 2) == 0
     out = capsys.readouterr().out
-    assert "cannot be used (" in out and "fitting again" in out and len(uploads) == 2
+    assert "cannot be used (" in out and "fitting again" in out and len(uploads) == 3
     assert json.loads((repo / "router" / "weights.json").read_text())["temperatures"]["cenet"] == 3.0
 
 

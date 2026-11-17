@@ -110,6 +110,7 @@ What cells 4, 5 and 6 do now:
   4. `scripts/eval_fusion.py --store`, twice, scores on all of `router_dev` everything with fixed weights: each expert, the two averages (first with the outputs as stored, then at the temperatures), and in the second call also baselines 4 and 5. Both results are stored in the checkpoint repo under `router/fusion/`, so the comparisons can use exact values instead of printed ones;
   5. `scripts/router_grid.py --table` prints the router grid again, now with the second comparison of PLAN §6 (the router against the best baseline of any kind) worked out from those exact values.
 - If the notebook restarts and the cell runs again, the stored weights and results are reported from the checkpoint repo, not computed again.
+- **Done on 18 Nov.** Cell 4 keeps this content until the next task is agreed; running it again computes nothing.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -180,7 +181,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
 | `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
 | `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (best mean 63.86% mIoU on `router_dev`), 17 Nov |
-| `18_fixed_weight_baselines.ipynb` | baselines 4 and 5 fitted; exact `router_dev` scores of every method with fixed weights stored; the grid table with both comparisons (next, cell 4) |
+| `18_fixed_weight_baselines.ipynb` | baselines 4 and 5 fitted; exact `router_dev` scores of every method with fixed weights stored (plain average 63.65%, baselines 4 and 5 59.10% and 61.39%); the grid table with both comparisons, 18 Nov |
 
 `scripts/molab/result/` is git-ignored.
 

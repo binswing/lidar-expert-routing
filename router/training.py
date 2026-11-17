@@ -109,14 +109,17 @@ class TooLong(RuntimeError):
 
 def train(model: torch.nn.Module, names: list[str], load, to_points, objective, *, epochs: int,
           frames_per_step: int, learning_rate: float, weight_decay: float, seed: int, workers: int = 8,
-          probe_steps: int = 30, max_minutes: float | None = None, log=print) -> list[dict]:
+          warmup_steps: int = 20, probe_steps: int = 50, max_minutes: float | None = None, log=print) -> list[dict]:
     """Train `model` in place on the frames `names`; returns one record per epoch.
 
     `load(name)` reads a frame (in worker threads); `to_points(frame)` puts it on the device;
     `objective(model, points)` gives the loss of one scan's labelled points and its parts.
     The order of the frames is drawn anew for every epoch from `seed`. After `probe_steps`
-    steps the time for the whole schedule is projected and printed; if it is above
-    `max_minutes`, TooLong is raised and the model must not be used.
+    steps the time for the whole schedule is projected from the time per step of the
+    steps after the first `warmup_steps` (the first steps of a process are slow: the
+    readers start, the GPU warms up) and printed; if it is above `max_minutes`,
+    TooLong is raised and the model must not be used. A schedule shorter than
+    `probe_steps` is timed over all its steps, at its last step.
     """
     steps_per_epoch = math.ceil(len(names) / frames_per_step)
     total_steps = epochs * steps_per_epoch
@@ -124,6 +127,7 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, objective, 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps)
     generator = torch.Generator().manual_seed(seed)
     history, step, started = [], 0, time.time()
+    warm = started if warmup_steps <= 0 else None   # the time when the warm-up steps ended
     model.train()
     for epoch in range(1, epochs + 1):
         order = [names[i] for i in torch.randperm(len(names), generator=generator).tolist()]
@@ -152,11 +156,15 @@ def train(model: torch.nn.Module, names: list[str], load, to_points, objective, 
             scheduler.step()
             step += 1
             batch = []
+            if step == warmup_steps:
+                warm = time.time()
             if step == probe_steps or (step == total_steps and total_steps < probe_steps):
-                per_step = (time.time() - started) / step
-                projected = per_step * total_steps / 60
-                log(f"  timing after {step} steps: {per_step:.3f} s per step, so about {projected:.0f} min for all "
-                    f"{total_steps} steps" + (f" (limit {max_minutes:.0f} min)" if max_minutes else ""))
+                now = time.time()
+                first = warmup_steps + 1 if step == probe_steps and warm is not None and probe_steps > warmup_steps else 1
+                per_step = (now - (warm if first > 1 else started)) / (step - first + 1)
+                projected = (now - started + per_step * (total_steps - step)) / 60
+                log(f"  timing over steps {first} to {step}: {per_step:.3f} s per step, so about {projected:.0f} min for "
+                    f"all {total_steps} steps" + (f" (limit {max_minutes:.0f} min)" if max_minutes else ""))
                 if max_minutes is not None and projected > max_minutes:
                     raise TooLong(f"projected {projected:.0f} min for {total_steps} steps, above the limit of "
                                   f"{max_minutes:.0f} min")

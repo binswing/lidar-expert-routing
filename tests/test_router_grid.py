@@ -244,7 +244,71 @@ def test_a_small_lead_over_stacking_is_reported_as_not_larger_than_the_range(wor
     assert "stacking with the higher mean: stacking (baseline 6), mean 63.00%, range 0.20" in out
     assert ("mean(router) - mean(stacking) = +0.10 points; the larger of the two ranges = 0.20 points; "
             "the difference is NOT larger than that range") in out
-    assert "the second comparison (router against the best baseline of any kind) is not worked out here" in out
+    assert ("the second comparison of PLAN section 6, as the numbers stand: the router against the best baseline of any kind\n"
+            "  not worked out: the baselines without training are not stored yet (scripts/eval_fusion.py --store)") in out
+
+
+def put_fusion(world, variant: str, **miou) -> None:
+    """A stored result of scripts/eval_fusion.py --store, with the given mIoU per method."""
+    path = world.repo / runs.fusion_report_path(variant)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"methods": {name: {"miou": value} for name, value in miou.items()}}), encoding="utf-8")
+
+
+AS_STORED = {"spunet": 0.612, "cenet": 0.546, "mean_prob": 0.636, "mean_logprob": 0.625, "oracle": 0.716, "either_right": 0.716}
+WITH_T = {"spunet": 0.612, "cenet": 0.546, "mean_prob": 0.633, "mean_logprob": 0.622, "class_weights": 0.6305,
+          "global_weights": 0.634, "oracle": 0.714, "either_right": 0.717}
+
+
+def second_part(out: str) -> list[str]:
+    return out[out.index("the second comparison of PLAN section 6"):].splitlines()
+
+
+def test_the_second_comparison_takes_the_best_baseline_of_any_kind(world, monkeypatch, capsys):
+    for run_ in runs.grid():                                        # the best configuration: mean 63.10%, range 0.20
+        world.put(run_["name"], report(made_up_miou(run_["lambda_route"], run_["tau"], run_["seed"]), seed=run_["seed"]))
+    put_stacking(world)
+    put_fusion(world, "as-stored", **AS_STORED)
+    assert run(monkeypatch, "--table") == 0
+    lines = second_part(capsys.readouterr().out)
+    assert lines[1] == "  candidates on router_dev: mean mIoU (%) and range over the seeds (0 for a baseline without seeds)"
+    assert lines[2:9] == ["      63.60   0.00  baseline 2, mean of probabilities, T = 1",
+                          "      62.50   0.00  baseline 3, mean of log-probabilities, T = 1",
+                          "      61.20   0.00  baseline 1, spunet alone",
+                          "      55.07   0.30  stacking (baseline 6)",
+                          "      54.87   0.10  stacking_residual (baseline 6b)",
+                          "      54.60   0.00  baseline 1, cenet alone",
+                          "  not in the checkpoint repo yet, so not among the candidates: baseline 2, mean of probabilities, "
+                          "T_k; baseline 3, mean of log-probabilities, T_k; baseline 4, class-wise weights, T_k; baseline 5, "
+                          "global weights, T_k; baseline 7, AMVNet-style"]
+    assert lines[9] == "  best baseline so far: baseline 2, mean of probabilities, T = 1, mean 63.60%"
+    assert lines[10] == ("  mean(router) - mean(baseline) = -0.50 points; the larger of the two ranges = 0.20 points; "
+                         "the difference is NOT larger than that range")
+    assert not any("oracle" in line or "either" in line for line in lines)      # ceilings are no baselines
+
+    put_fusion(world, "temperatures", **WITH_T)
+    put_fusion(world, "as-stored", **{**AS_STORED, "mean_prob": 0.620})
+    assert run(monkeypatch, "--table") == 0
+    lines = second_part(capsys.readouterr().out)
+    assert sum("spunet alone" in line for line in lines) == 1                   # a single expert appears once
+    assert lines[2] == "      63.40   0.00  baseline 5, global weights, T_k"
+    assert "      63.05   0.00  baseline 4, class-wise weights, T_k" in lines
+    assert "  not in the checkpoint repo yet, so not among the candidates: baseline 7, AMVNet-style" in lines
+    assert ("  mean(router) - mean(baseline) = -0.30 points; the larger of the two ranges = 0.20 points; "
+            "the difference is NOT larger than that range") in lines
+
+    put_fusion(world, "temperatures", **{**WITH_T, "global_weights": 0.628, "mean_prob": 0.627, "class_weights": 0.626})
+    assert run(monkeypatch, "--table") == 0
+    lines = second_part(capsys.readouterr().out)
+    assert "  best baseline so far: baseline 5, global weights, T_k, mean 62.80%" in lines
+    assert ("  mean(router) - mean(baseline) = +0.30 points; the larger of the two ranges = 0.20 points; "
+            "the difference is larger than that range") in lines
+
+    put_stacking(world, {"stacking": (0.70, 0.70), "stacking_residual": (0.5, 0.5, 0.5)})   # only two seeds: not a candidate
+    (world.repo / runs.report_path("stacking-seed2")).unlink()
+    assert run(monkeypatch, "--table") == 0
+    lines = second_part(capsys.readouterr().out)
+    assert not any("stacking (baseline 6)" in line for line in lines[2:9]) and "best baseline so far: baseline 5" in lines[-2]
 
 
 def test_a_failed_run_does_not_stop_the_job_but_two_in_a_row_do(world, monkeypatch, capsys):

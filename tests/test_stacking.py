@@ -167,11 +167,48 @@ def test_the_same_seed_gives_the_same_model_and_another_seed_another():
 def test_a_run_that_would_take_too_long_is_stopped_after_the_timing_steps():
     lines = []
     with pytest.raises(training.TooLong, match="above the limit"):
-        run_toy(epochs=50, probe_steps=2, max_minutes=1e-9, log=lines.append)
-    assert len(lines) == 1 and "timing after 2 steps" in lines[0] and "for all 150 steps" in lines[0]
+        run_toy(epochs=50, warmup_steps=1, probe_steps=3, max_minutes=1e-9, log=lines.append)
+    assert len(lines) == 1 and "timing over steps 2 to 3" in lines[0] and "for all 150 steps" in lines[0]
     lines.clear()
-    run_toy(epochs=1, probe_steps=2, max_minutes=60, log=lines.append)                # fast enough: it runs through
-    assert sum("timing after" in line for line in lines) == 1 and sum("epoch 1/1" in line for line in lines) == 1
+    run_toy(epochs=1, warmup_steps=1, probe_steps=3, max_minutes=60, log=lines.append)   # fast enough: it runs through
+    assert sum("timing over steps 2 to 3" in line for line in lines) == 1 and sum("epoch 1/1" in line for line in lines) == 1
+    lines.clear()
+    run_toy(epochs=1, warmup_steps=5, probe_steps=50, log=lines.append)                  # 3 steps in all: timed at the last
+    assert sum("timing over steps 1 to 3:" in line for line in lines) == 1
+
+
+class Clock:
+    """A clock that the toy objective advances: each scan costs 10 s during the first steps, then 1 s."""
+
+    def __init__(self, slow_scans: int):
+        self.now, self.scans, self.slow_scans = 1000.0, 0, slow_scans
+
+    def time(self) -> float:
+        return self.now
+
+    def tick(self) -> None:
+        self.scans += 1
+        self.now += 10.0 if self.scans <= self.slow_scans else 1.0
+
+
+def test_the_slow_first_steps_do_not_count_in_the_projection(monkeypatch):
+    clock = Clock(slow_scans=8)                                  # the first 2 steps of 4 scans are slow
+    monkeypatch.setattr(training, "time", clock)
+    objective = training.segmentation_objective(torch.ones(19))
+
+    def ticking(model, points):
+        clock.tick()
+        return objective(model, points)
+
+    lines = []
+    torch.manual_seed(0)
+    names = [str(n) for n in range(40)]                          # 10 steps of 4 scans per epoch
+    training.train(models.build("stacking"), names, lambda name: name, toy_points, ticking, epochs=10, frames_per_step=4,
+                   learning_rate=1e-2, weight_decay=1e-4, seed=0, workers=2, warmup_steps=2, probe_steps=6,
+                   log=lines.append)
+    # steps 3 to 6 take 4 s each; after 6 steps 96 s have passed (2 x 40 + 4 x 4), and 94 steps of 4 s are left
+    assert lines[0] == "  timing over steps 3 to 6: 4.000 s per step, so about 8 min for all 100 steps"
+    assert clock.scans == 400
 
 
 def test_read_ahead_keeps_the_order_and_never_reads_far_in_advance():
@@ -249,7 +286,7 @@ def test_a_run_on_samples_beats_both_experts_and_is_never_uploaded(world, monkey
     assert saved["method"] == method and saved["recipe_sha256"] == report["recipe_sha256"]
     models.build(method).load_state_dict(saved["state_dict"])
     assert uploads == [] and "a run on samples is never uploaded" in out and "A SAMPLE of both splits" in out
-    assert "timing after" in out and "epoch 30/30" in out and "mIoU over the 19 classes" in out
+    assert "timing over steps 21 to 50:" in out and "epoch 30/30" in out and "mIoU over the 19 classes" in out
 
 
 def test_a_real_run_is_uploaded_once_and_reported_when_repeated(world, monkeypatch, capsys):

@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import synthetic_scans as synthetic  # tests/synthetic_scans.py; pytest puts this folder on the import path
 from eval import metrics
-from protocol import compact, dumps
+from protocol import compact, dumps, splits
 from router import fusion
-from scripts import _common, eval_fusion
+from scripts import _common, eval_fusion, hf_store
 
 FRAMES = [0, 550, 1100]                  # the frames a sample of 3 picks from router_dev (sequence 06)
 ROAD, BUILDING, VEGETATION = 8, 12, 14   # train ids of the three classes the synthetic scans contain
@@ -245,3 +246,126 @@ def test_temperatures_of_another_checkpoint_are_refused(world, monkeypatch, caps
     assert not (tmp / "results" / "eval").exists()
     assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp, 1.2, 0.9, sample_only=True)) == 0
     assert "(from a SAMPLE fit, not the fitted ones)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------- baselines 4 and 5, and the stored result
+
+def claim_sources(tmp):
+    for expert, sha in SHA.items():
+        assert dumps.claim(tmp / "dumps", expert, {"untrained": False, "checkpoint_sha256": sha, "epoch": 1}) is None
+
+
+def weights_file(tmp, on_spunet_per_class, on_spunet: float, temperatures=(1.0, 1.0), name="weights.json", **changes):
+    """A file like the one scripts/fit_weights.py writes."""
+    sources = {expert: {"untrained": False, "checkpoint_sha256": sha, "epoch": 1} for expert, sha in SHA.items()}
+    fit = {"nll_start": 0.5, "nll_fitted": 0.4, "evaluations": 9, "seconds": 1.0}
+    content = {"sample_only": False, "role": "router_train", "frames": 2792, "points": 10, "sources": sources,
+               "temperatures": {"spunet": temperatures[0], "cenet": temperatures[1]},
+               "class_weights": {"weights": {"spunet": list(on_spunet_per_class),
+                                             "cenet": [1 - a for a in on_spunet_per_class]}, **fit},
+               "global_weights": {"weights": {"spunet": on_spunet, "cenet": 1 - on_spunet}, **fit}, **changes}
+    path = tmp / name
+    path.write_text(json.dumps(content))
+    return path
+
+
+# vegetation goes to cenet, every other class is shared equally: right on every point of this world
+VEGETATION_TO_CENET = [0.0 if c == VEGETATION else 0.5 for c in range(dumps.NUM_CLASSES)]
+
+
+def test_baselines_4_and_5_are_scored_with_the_fitted_weights(world, monkeypatch, capsys):
+    tmp, target = world
+    claim_sources(tmp)
+    weights = weights_file(tmp, VEGETATION_TO_CENET, on_spunet=0.0)
+    assert run(monkeypatch, *args(tmp), "--weights", weights) == 1                       # fitted at temperatures
+    assert "STOP: --weights needs --temperatures" in capsys.readouterr().out
+    temperatures = temperatures_file(tmp, spunet=1.0, cenet=1.0)
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures, "--weights", weights) == 0
+    out = capsys.readouterr().out
+    report = json.loads((tmp / "results" / "eval" / "fusion_router_dev_temperatures_sample.json").read_text())
+    method = report["methods"]
+    assert list(method) == ["spunet", "cenet", "mean_prob", "mean_logprob", "class_weights", "global_weights", "oracle",
+                            "either_right"]
+    assert method["class_weights"]["miou"] == 1.0 and method["mean_prob"]["miou"] < 1.0   # it fixes spunet's mistake
+    assert method["global_weights"]["miou"] == method["cenet"]["miou"]                    # all weight on cenet
+    assert method["global_weights"]["nll"] == pytest.approx(method["cenet"]["nll"])
+    assert report["weights"]["global_weights"] == {"spunet": 0.0, "cenet": 1.0}
+    assert report["recipe"]["weights_sha256"] and report["recipe"]["methods"] == list(method)
+    assert "class-wise weights (baseline 4)" in out and "global weights (baseline 5)" in out and "class-w" in out
+    assert "exact mIoU (%): spunet " in out and "class-w 100.000" in out and out.isascii()
+    confusions = np.load(tmp / "results" / "eval" / "fusion_router_dev_temperatures_sample_frame_confusions.npz")
+    assert set(confusions.files) == {*method, "groups"} and confusions["groups"].tolist() == [6, 6, 6]
+    for name in method:
+        assert confusions[name].shape == (3, 19, 19) and confusions[name].sum() == method[name]["points"]
+
+    other = weights_file(tmp, VEGETATION_TO_CENET, 0.0, temperatures=(1.0, 2.0), name="other.json")
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures, "--weights", other) == 1
+    assert "was fitted at the temperatures" in capsys.readouterr().out
+
+
+@pytest.fixture
+def repo(world, monkeypatch):
+    """The whole of router_dev is the world's three scans, and a folder stands in for the checkpoint repo."""
+    tmp, _ = world
+    names = tuple(splits.frame_id(6, frame) for frame in FRAMES)
+    monkeypatch.setattr(splits, "frames", lambda role: names)
+    folder, uploads = tmp / "repo", []
+
+    def upload(kind, sent):
+        uploads.append((kind, sorted(sent)))
+        for name, path in sent.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(Path(path).read_bytes())
+
+    def download(kind, name, local_dir):
+        target = Path(local_dir) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((folder / name).read_bytes())
+        return target
+
+    monkeypatch.setattr(hf_store, "check", lambda kind, write=True: {"repo": "someone/fake", "private": True})
+    monkeypatch.setattr(hf_store, "upload", upload)
+    monkeypatch.setattr(hf_store, "download", download)
+    monkeypatch.setattr(hf_store, "listing", lambda kind: sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")
+                                                                 if p.is_file()))
+    return folder, uploads
+
+
+def whole(tmp):
+    return ("--role", "router_dev", "--dumps", tmp / "dumps", "--data-root", tmp / "data")
+
+
+def test_a_stored_result_is_kept_once_and_reported_when_asked_again(world, repo, monkeypatch, capsys):
+    tmp, _ = world
+    folder, uploads = repo
+    claim_sources(tmp)
+    temperatures = temperatures_file(tmp, spunet=1.0, cenet=1.0)
+    weights = weights_file(tmp, VEGETATION_TO_CENET, on_spunet=0.0)
+    given = (*whole(tmp), "--temperatures", temperatures, "--weights", weights, "--store")
+    assert run(monkeypatch, *given) == 0
+    first = capsys.readouterr().out
+    stored = "router/fusion/router_dev-temperatures"
+    assert uploads == [("checkpoints", [f"{stored}/frame_confusions.npz", f"{stored}/report.json"])]
+    assert f"stored in the checkpoint repo under {stored}/" in first
+    report = json.loads((folder / stored / "report.json").read_text())
+    assert report["sample_only"] is False and report["frames"] == 3 and report["methods"]["class_weights"]["miou"] == 1.0
+
+    assert run(monkeypatch, *given) == 0                                                  # asked again: nothing computed
+    again = capsys.readouterr().out
+    assert f"(already in the checkpoint repo under {stored}/" in again and len(uploads) == 1
+    assert again.split("=== fusion without training")[1] == first.split("=== fusion without training")[1].split("written:")[0]
+
+    changed = weights_file(tmp, [0.5] * dumps.NUM_CLASSES, on_spunet=0.0, name="changed.json")
+    assert run(monkeypatch, *whole(tmp), "--temperatures", temperatures, "--weights", changed, "--store") == 1
+    assert "another recipe (different: ['weights_sha256'])" in capsys.readouterr().out and len(uploads) == 1
+    assert run(monkeypatch, *whole(tmp), "--temperatures", temperatures, "--weights", changed, "--store", "--force") == 0
+    assert len(uploads) == 2 and json.loads((folder / stored / "report.json").read_text())["methods"]["class_weights"]["miou"] < 1
+
+    assert run(monkeypatch, *whole(tmp), "--store") == 0                                  # without temperatures: its own folder
+    assert uploads[-1][1][0].startswith("router/fusion/router_dev-as-stored/") and len(uploads) == 3
+    capsys.readouterr()
+    assert run(monkeypatch, *whole(tmp), "--frames-per-role", 2, "--store") == 1           # a sample is never stored
+    assert "not of a sample" in capsys.readouterr().out and len(uploads) == 3
+    sample_fit = temperatures_file(tmp, 1.0, 1.0, sample_only=True)
+    assert run(monkeypatch, *whole(tmp), "--temperatures", sample_fit, "--store") == 1
+    assert "not of a sample" in capsys.readouterr().out and len(uploads) == 3

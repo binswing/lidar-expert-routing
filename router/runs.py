@@ -17,6 +17,17 @@ TAU = (0.25, 1.0)
 SEEDS = (0, 1, 2)
 LAMBDA_BALANCE, BALANCE_FLOOR = 0.1, 0.5   # the plan's defaults
 STACKING = {"stacking": "baseline 6", "stacking_residual": "baseline 6b"}
+# the methods with fixed weights, stored by scripts/eval_fusion.py --store under router/fusion/<role>-<variant>/
+FUSION_FOLDER = "router/fusion"
+FUSION_VARIANTS = {"as-stored": "T = 1", "temperatures": "T_k"}
+FIXED = {"spunet": "baseline 1, spunet alone", "cenet": "baseline 1, cenet alone",
+         "mean_prob": "baseline 2, mean of probabilities", "mean_logprob": "baseline 3, mean of log-probabilities",
+         "class_weights": "baseline 4, class-wise weights", "global_weights": "baseline 5, global weights"}
+EXPECTED = {   # every baseline the second comparison of PLAN §6 looks at, and how it is recognised
+    **{f"{FIXED[method]}{'' if method in ('spunet', 'cenet') else ', ' + FUSION_VARIANTS[variant]}": None
+       for method in FIXED for variant in FUSION_VARIANTS
+       if not (method in ("class_weights", "global_weights") and variant == "as-stored")},
+    "stacking (baseline 6)": None, "stacking_residual (baseline 6b)": None, "baseline 7, AMVNet-style": None}
 LOSS_PARTS = ("loss", "cross_entropy", "lovasz", "route", "balance")   # in the epoch records of a run
 
 
@@ -92,6 +103,31 @@ def decision(router: dict, baseline: dict) -> dict:
     difference = router["mean"] - baseline["mean"]
     largest = max(router["range"], baseline["range"])
     return {"difference": difference, "largest_range": largest, "holds": difference > largest}
+
+
+def fusion_report_path(variant: str, role: str = "router_dev") -> str:
+    """Where scripts/eval_fusion.py --store keeps the result of one variant in the checkpoint repo."""
+    return f"{FUSION_FOLDER}/{role}-{variant}/{REPORT}"
+
+
+def fixed_candidates(reports: dict[str, dict]) -> dict[str, dict]:
+    """{label: {"miou": {"values", "mean", "range"}}} of every baseline in the stored fusion results.
+
+    `reports` maps a variant ("as-stored", "temperatures") to its report. The oracle and "either expert
+    right" use the labels and are no baselines. A single expert has the same mIoU at any temperature, so it
+    appears once. A baseline without seeds has range 0 (PLAN §6).
+    """
+    out = {}
+    for variant in FUSION_VARIANTS:
+        if variant not in reports:
+            continue
+        for method, result in reports[variant]["methods"].items():
+            if method not in FIXED:
+                continue
+            label = FIXED[method] + ("" if method in ("spunet", "cenet") else f", {FUSION_VARIANTS[variant]}")
+            if label not in out:
+                out[label] = {"miou": {"values": {variant: result["miou"]}, "mean": result["miou"], "range": 0.0}}
+    return out
 
 
 def best(summaries: dict, seeds: tuple[int, ...] = SEEDS):

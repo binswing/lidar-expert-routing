@@ -19,7 +19,10 @@ The tables come from the stored reports, with their exact values: the mIoU of ev
 seed, the mean and the range over the seeds of each configuration, the other
 scores, and what the router does with its weights. The two stacking baselines are
 shown beside them, and the rule of PLAN §6 is worked out for the configuration with
-the highest mean mIoU, as the numbers stand. The rule itself is applied at Gate 2.
+the highest mean mIoU, as the numbers stand: against the better stacking baseline
+(the primary claim) and against the best baseline of any kind among those stored
+(the second comparison; baselines 1 to 5 come from scripts/eval_fusion.py --store).
+The rule itself is applied at Gate 2.
 
 Ends with exit code 0 when every run of the grid is stored (--table: always).
 """
@@ -210,9 +213,34 @@ def show(listing: set[str], seeds: tuple[int, ...], folder: Path) -> bool:
               f"range {100 * base['range']:.2f}")
         print(f"  mean(router) - mean(stacking) = {100 * rule['difference']:+.2f} points; the larger of the two ranges = "
               f"{100 * rule['largest_range']:.2f} points; the difference is {'larger' if rule['holds'] else 'NOT larger'} than that range")
-        print("  the second comparison (router against the best baseline of any kind) is not worked out here: "
-              "the averages and the single experts are not stored as runs")
+    second(miou, baselines, listing, seeds, folder)
     return len(reports) == len(plan)
+
+
+def second(router: dict, baselines: dict, listing: set[str], seeds: tuple[int, ...], folder: Path) -> None:
+    """The second comparison of PLAN section 6, as the numbers stand: the router against the best baseline of any kind."""
+    fixed = {variant: json.loads(hf_store.download("checkpoints", runs.fusion_report_path(variant), folder)
+                                 .read_text(encoding="utf-8"))
+             for variant in runs.FUSION_VARIANTS if runs.fusion_report_path(variant) in listing}
+    print("the second comparison of PLAN section 6, as the numbers stand: the router against the best baseline of any kind")
+    if not fixed:
+        print("  not worked out: the baselines without training are not stored yet (scripts/eval_fusion.py --store)")
+        return
+    candidates = runs.fixed_candidates(fixed)
+    for method, summary in baselines.items():
+        if set(summary["miou"]["values"]) == set(seeds):
+            candidates[f"{method} ({runs.STACKING[method]})"] = summary
+    print("  candidates on router_dev: mean mIoU (%) and range over the seeds (0 for a baseline without seeds)")
+    for label, summary in sorted(candidates.items(), key=lambda item: -item[1]["miou"]["mean"]):
+        print(f"    {100 * summary['miou']['mean']:7.2f} {100 * summary['miou']['range']:6.2f}  {label}")
+    missing = [label for label in runs.EXPECTED if label not in candidates]
+    if missing:
+        print("  not in the checkpoint repo yet, so not among the candidates: " + "; ".join(missing))
+    label = max(candidates, key=lambda key: candidates[key]["miou"]["mean"])
+    rule = runs.decision(router, candidates[label]["miou"])
+    print(f"  best baseline so far: {label}, mean {100 * candidates[label]['miou']['mean']:.2f}%")
+    print(f"  mean(router) - mean(baseline) = {100 * rule['difference']:+.2f} points; the larger of the two ranges = "
+          f"{100 * rule['largest_range']:.2f} points; the difference is {'larger' if rule['holds'] else 'NOT larger'} than that range")
 
 
 def main() -> int:

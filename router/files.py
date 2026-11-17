@@ -2,6 +2,7 @@
 
     router/temperatures.json     one temperature per expert        scripts/fit_temperatures.py
     router/feature_stats.json    mean and std of every router input scripts/fit_feature_stats.py
+    router/weights.json          the weights of baselines 4 and 5   scripts/fit_weights.py
 
 The names are paths inside the private checkpoint repo and under results/. Each
 file records which expert checkpoints it was fitted for. A file fitted for other
@@ -17,6 +18,7 @@ from protocol import dumps
 
 TEMPERATURES = "router/temperatures.json"
 FEATURE_STATS = "router/feature_stats.json"
+WEIGHTS = "router/weights.json"
 
 
 def expert_sources(dump_root: Path) -> dict:
@@ -70,3 +72,21 @@ def read_feature_stats(path: Path, sources: dict, temperatures: dict, names: lis
         return None, (f"{path} was computed at the temperatures {stats['temperatures']}, "
                       f"the ones in use are {temperatures}")
     return stats, None
+
+
+def read_weights(path: Path, sources: dict, temperatures: dict) -> tuple[dict | None, str | None]:
+    """(the content of a file of scripts/fit_weights.py, None), or (None, why it cannot be used).
+
+    The weights hold for the outputs of one pair of checkpoints at one pair of temperatures.
+    """
+    fitted = json.loads(Path(path).read_text(encoding="utf-8"))
+    for expert in dumps.EXPERTS:
+        refusal = _other_checkpoint("weights", path, expert, fitted["sources"].get(expert, {}), sources)
+        if refusal:
+            return None, refusal
+    if fitted["temperatures"] != {expert: temperatures[expert] for expert in dumps.EXPERTS}:
+        return None, f"{path} was fitted at the temperatures {fitted['temperatures']}, the ones in use are {temperatures}"
+    for method in ("class_weights", "global_weights"):
+        if method not in fitted:
+            return None, f"{path} has no {method}"
+    return fitted, None

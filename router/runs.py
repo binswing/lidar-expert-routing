@@ -112,11 +112,12 @@ def fusion_report_path(variant: str, role: str = "router_dev") -> str:
 
 
 def fixed_candidates(reports: dict[str, dict]) -> dict[str, dict]:
-    """{label: {"miou": {"values", "mean", "range"}}} of every baseline in the stored fusion results.
+    """{label: {"miou": {"values", "mean", "range"}, "source": {"variant", "method"}}} of every baseline in the
+    stored fusion results.
 
     `reports` maps a variant ("as-stored", "temperatures") to its report. The oracle and "either expert
     right" use the labels and are no baselines. A single expert has the same mIoU at any temperature, so it
-    appears once. A baseline without seeds has range 0 (PLAN §6).
+    appears once. A baseline without seeds has range 0 (PLAN §6). "source" says where the result is stored.
     """
     out = {}
     for variant in FUSION_VARIANTS:
@@ -127,7 +128,8 @@ def fixed_candidates(reports: dict[str, dict]) -> dict[str, dict]:
                 continue
             label = FIXED[method] + ("" if method in ("spunet", "cenet") else f", {FUSION_VARIANTS[variant]}")
             if label not in out:
-                out[label] = {"miou": {"values": {variant: result["miou"]}, "mean": result["miou"], "range": 0.0}}
+                out[label] = {"miou": {"values": {variant: result["miou"]}, "mean": result["miou"], "range": 0.0},
+                              "source": {"variant": variant, "method": method}}
     return out
 
 

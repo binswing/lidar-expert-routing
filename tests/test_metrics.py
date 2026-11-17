@@ -312,3 +312,31 @@ def test_block_bootstrap():
         metrics.block_bootstrap_difference(good, bad, np.tile([9, 10], 75), **kwargs)
     with pytest.raises(ValueError, match="same frames"):
         metrics.block_bootstrap_difference(good, bad[:-1], groups, **kwargs)
+    assert same["share_above_zero"] == 0.0 and result["share_above_zero"] == 1.0
+    assert result["frames_per_block"] == [20, 30, 50] and result["seeds"] == [1, 1]
+
+
+def test_block_bootstrap_with_several_seeds_takes_their_mean_on_the_same_blocks():
+    rng = np.random.default_rng(3)
+    frames, groups = 120, np.array([6] * 120)
+    target = [rng.integers(0, 3, 60) for _ in range(frames)]
+
+    def method(right: float) -> np.ndarray:
+        return np.stack([metrics.confusion_matrix(t, np.where(rng.random(60) < right, t, (t + 1) % 3), 3) for t in target])
+
+    good, middle, bad = method(0.9), method(0.75), method(0.6)
+    kwargs = dict(block_frames=10, resamples=300, seed=0)
+    one = metrics.block_bootstrap_difference(good, bad, groups, **kwargs)
+    assert metrics.block_bootstrap_difference(good[None], bad, groups, **kwargs) == {**one}     # one seed, either shape
+    tripled = metrics.block_bootstrap_difference(np.stack([good] * 3), bad, groups, **kwargs)
+    assert tripled["ci95"] == one["ci95"] and tripled["difference"] == one["difference"] and tripled["seeds"] == [3, 1]
+
+    seeds = metrics.block_bootstrap_difference(np.stack([good, middle, bad]), bad, groups, **kwargs)
+    mean = np.mean([metrics.miou(m.sum(0)) for m in (good, middle, bad)])
+    assert seeds["difference"] == pytest.approx(mean - metrics.miou(bad.sum(0)))
+    assert seeds["ci95"][0] < seeds["difference"] < seeds["ci95"][1]
+    # every seed and both methods see the same blocks: the same seeds in another order differ by exactly 0 in every resample
+    swapped = metrics.block_bootstrap_difference(np.stack([good, bad]), np.stack([bad, good]), groups, **kwargs)
+    assert swapped["ci95"] == [0.0, 0.0] and swapped["share_above_zero"] == 0.0
+    with pytest.raises(ValueError, match="same frames"):
+        metrics.block_bootstrap_difference(np.stack([good, bad]), bad[:-1], groups[:-1], **kwargs)

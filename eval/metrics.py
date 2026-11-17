@@ -199,26 +199,38 @@ def block_bootstrap_difference(confusions_a: np.ndarray, confusions_b: np.ndarra
     frame. Frames are cut into blocks of `block_frames` consecutive frames that never
     cross a sequence. Each resample draws as many blocks as there are, with
     replacement, and uses the same blocks for both methods.
+
+    A method with several seeds passes (S, F, C, C), one stack per seed. Its mIoU in a
+    resample is then the mean over its seeds, each seed scored on the same blocks: the
+    mean that the rule of PLAN §6 compares. "difference" is that mean on all frames.
     """
     confusions_a, confusions_b, groups = np.asarray(confusions_a), np.asarray(confusions_b), np.asarray(groups)
-    if confusions_a.shape != confusions_b.shape or len(groups) != len(confusions_a):
+    confusions_a, confusions_b = (c[None] if c.ndim == 3 else c for c in (confusions_a, confusions_b))
+    if confusions_a.ndim != 4 or confusions_a.shape[1:] != confusions_b.shape[1:] or len(groups) != confusions_a.shape[1]:
         raise ValueError("the two methods must cover the same frames")
     starts = sorted(int(i) for g in set(groups.tolist()) for i in np.flatnonzero(groups == g)[::block_frames])
     owner = np.searchsorted(np.array(starts), np.arange(len(groups)), side="right") - 1   # block of every frame
     if any(len(set(groups[owner == b].tolist())) != 1 for b in range(len(starts))):
         raise ValueError("frames of a sequence must be consecutive")
-    blocks_a = np.stack([confusions_a[owner == b].sum(axis=0) for b in range(len(starts))])
-    blocks_b = np.stack([confusions_b[owner == b].sum(axis=0) for b in range(len(starts))])
+    # (S, blocks, C, C): the confusion matrix of every block, per seed
+    blocks_a, blocks_b = (np.stack([c[:, owner == b].sum(axis=1) for b in range(len(starts))], axis=1)
+                          for c in (confusions_a, confusions_b))
 
+    def score(blocks: np.ndarray, drawn) -> float:
+        return float(np.mean([miou(per_seed[drawn].sum(axis=0), classes) for per_seed in blocks]))
+
+    everything = np.arange(len(starts))
     rng = np.random.default_rng(seed)
     differences = np.empty(resamples)
     for r in range(resamples):
         drawn = rng.integers(0, len(starts), len(starts))
-        differences[r] = miou(blocks_a[drawn].sum(axis=0), classes) - miou(blocks_b[drawn].sum(axis=0), classes)
+        differences[r] = score(blocks_a, drawn) - score(blocks_b, drawn)
     low, high = np.percentile(differences, [2.5, 97.5])
-    return {"difference": miou(blocks_a.sum(axis=0), classes) - miou(blocks_b.sum(axis=0), classes),
-            "ci95": [float(low), float(high)], "blocks": len(starts), "block_frames": block_frames,
-            "resamples": resamples, "seed": seed}
+    return {"difference": score(blocks_a, everything) - score(blocks_b, everything),
+            "ci95": [float(low), float(high)], "share_above_zero": float((differences > 0).mean()),
+            "blocks": len(starts), "block_frames": block_frames,
+            "frames_per_block": sorted({int((owner == b).sum()) for b in range(len(starts))}),
+            "seeds": [len(confusions_a), len(confusions_b)], "resamples": resamples, "seed": seed}
 
 
 # ---------------------------------------------------------------------------- accumulation over a split

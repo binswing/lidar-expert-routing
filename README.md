@@ -27,6 +27,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Router (`router/models.py`, `losses.py`, `diagnostics.py`, `scripts/train_router.py`) | all 18 runs of the grid (6 settings × 3 seeds) trained on molab, 17 Nov: **63.67% to 63.86% mIoU on `router_dev`** by setting; the best is λ_r = 1, τ = 1, 63.86% (range over seeds 0.07), against 63.6% for the plain average and 55.06% for stacking; nothing is decided before Gate 2 (PLAN §16) |
 | Baselines 4 and 5, class-wise and global weights (`router/weights.py`, `scripts/fit_weights.py`) and the exact stored scores of every method with fixed weights (`scripts/eval_fusion.py --store`) | fitted and scored on molab, 18 Nov; fitted again the same day with the two classes that `router_train` lacks held at 1/2 (converged in 47 of 300 iterations): **baseline 4 59.62% and baseline 5 61.39% mIoU on `router_dev`**, both below the plain average; exact values of every method with fixed weights stored (plain average 63.65%) (PLAN §16) |
 | Baseline 7, AMVNet-style refinement (`router/neighbours.py`, `scripts/train_amvnet.py`) | three seeds trained and scored on molab, 18 Nov: **mean 62.14% mIoU on `router_dev`** (range over seeds 0.71), below the plain average (63.65%) and level with the geometric mean it keeps where the experts agree (62.20%) (PLAN §16) |
+| Gate 2 summary (`scripts/gate2.py`) | code written and tested on the laptop, 18 Nov; not yet run on molab (PLAN §16) |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), class-wise and global learned weights (baselines 4 and 5) 59.6% and 61.4%, the AMVNet-style refinement (baseline 7) 62.1% and the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router's grid of 6 settings × 3 seeds gives 63.67% to 63.86% per setting (best: 63.86%, with a range over seeds of 0.07), slightly above the plain average and far above stacking; the comparison with the best baseline is decided at Gate 2.
 
@@ -188,7 +189,8 @@ The remaining steps are added as they are built: pack the data, train the two ex
                                         eval_fusion.py, fit_temperatures.py, fit_feature_stats.py, train_stacking.py,
                                         train_router.py (both on _fusion_run.py),
                                         router_grid.py (the 18 runs of the router grid as one job, and their tables),
-                                        fit_weights.py (baselines 4 and 5), train_amvnet.py (baseline 7)
+                                        fit_weights.py (baselines 4 and 5), train_amvnet.py (baseline 7),
+                                        gate2.py (Gate 2 from the stored files)
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);

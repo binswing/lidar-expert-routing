@@ -20,7 +20,8 @@ router_dev scored once after training, the run stored in the checkpoint repo und
 router/runs/<run>/ and reported from there when the script is called again.
 
 The grid of the plan is lambda_route in {0.1, 0.5, 1} times tau in {0.25, 1}, with
-seeds 0, 1, 2. The default name of a run is router-lambda<lambda_route>-tau<tau>-seed<seed>.
+seeds 0, 1, 2. The default name of a run is router-lambda<lambda_route>-tau<tau>-seed<seed>
+(router/runs.py). scripts/router_grid.py trains the whole grid and shows it together.
 """
 from __future__ import annotations
 
@@ -34,11 +35,11 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protocol import dumps  # noqa: E402
-from router import diagnostics, training  # noqa: E402
+from router import diagnostics, runs, training  # noqa: E402
 from scripts import _fusion_run  # noqa: E402
 from scripts._common import run_masked  # noqa: E402
 
-LAMBDA_BALANCE, BALANCE_FLOOR = 0.1, 0.5   # the plan's defaults
+LAMBDA_BALANCE, BALANCE_FLOOR = runs.LAMBDA_BALANCE, runs.BALANCE_FLOOR   # the plan's defaults
 
 
 class Observer:
@@ -105,10 +106,7 @@ def main() -> int:
              "+ lambda_balance * sum over the range bins of max(0, h_floor - H(mean w in the bin))")
     recipe.update(lambda_route=args.lambda_route, tau=args.tau, lambda_balance=args.lambda_balance, h_floor=h_floor,
                   range_bin_edges_m=[edge for edge in edges if math.isfinite(edge)])
-    run = args.run or (f"router-lambda{args.lambda_route:g}-tau{args.tau:g}"
-                       + (f"-balance{args.lambda_balance:g}" if args.lambda_balance != LAMBDA_BALANCE else "")
-                       + (f"-floor{args.balance_floor:g}" if args.balance_floor != BALANCE_FLOOR else "")
-                       + f"-seed{args.seed}")
+    run = args.run or runs.run_name(args.lambda_route, args.tau, args.seed, args.lambda_balance, args.balance_floor)
 
     def make_objective(class_weights: torch.Tensor):
         return training.router_objective(class_weights, lambda_route=args.lambda_route, tau=args.tau,

@@ -77,39 +77,42 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the first router run, one of the 18 runs of the grid in PLAN §7 (lambda_route 0.5, tau 1, seed 0).
-# About 15 minutes; about 25 in a new session, which first brings the files back. The training stops by itself above 45 minutes.
-# Download the notebook afterwards as: 16_router_first_run.ipynb
+# cell 4: the current task. Now: the other 17 runs of the router grid (PLAN §7) as one background job, agreed in the chat on 17 Nov.
+# About 3.3 hours for the job (17 runs of about 11.5 minutes). The cell itself returns after about 1 minute, or about 6 in a new session.
+# Whenever cell 5 says "not running" before 18 of 18 runs are stored (for example in a new session), run this cell again: it carries on.
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_router.py tests/test_stacking.py", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_router.py tests/test_router_grid.py", cwd=REPO)
 sh(f"{PY} scripts/restore_data.py --roles router_train router_dev", cwd=REPO)
 sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet", cwd=REPO)
-sh(f"{PY} scripts/train_stacking.py --method stacking", cwd=REPO)
-sh(f"{PY} scripts/train_router.py --lambda-route 0.5 --tau 1", cwd=REPO)
+sh(f"{PY} scripts/molab/job.py start --name grid --dir {PERSIST}/jobs -- {PY} scripts/router_grid.py", cwd=REPO)
 ```
 
 ```python
-# cell 5: look at a background job. Now: no job is running (both experts are trained), so this cell does nothing.
+# cell 5: look at the background job. Run it whenever you want to see how far it is.
 INSTALLED
+sh(f"{PY} scripts/molab/job.py status --name grid --dir {PERSIST}/jobs --lines 8", cwd=REPO)
+sh(f"grep -h -e '=== grid' -e '=== job' {PERSIST}/jobs/grid.log | tail -60", cwd=REPO)
 ```
 
 ```python
-# cell 6: a short task beside a background job. Now: nothing.
+# cell 6: the tables of the router runs stored so far, read from the checkpoint repo. Trains nothing, needs no GPU.
+# Run it once cell 5 shows "ended ..., exit code 0", then download the notebook as: 17_router_grid.ipynb
 INSTALLED
+sh(f"{PY} scripts/router_grid.py --table", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
 
-- Both experts are trained, so no background job is running and cells 5 and 6 are empty.
-- Cell 4 now makes the first run of the router:
-  1. runs the tests of the new router code and of the stacking code on molab (on the laptop they only run in a second environment);
-  2. puts the scans and labels of `router_train` and `router_dev` on the disk (10 GB) and brings both experts' stored outputs back from the outputs repo (37 GB); in a session that still has them, both steps skip;
-  3. calls `scripts/train_stacking.py --method stacking` once more. Nothing is trained: the run of 17 Nov must be found in the checkpoint repo and reported from there. The stacking script was rebuilt on code it now shares with the router script, and this line shows that it still recognises its stored runs. If it prints "another recipe" instead, tell Claude;
-  4. `scripts/train_router.py --lambda-route 0.5 --tau 1` trains the router with seed 0 for 20 passes over `router_train` (about 10 minutes expected, as for a stacking model), scores it on all of `router_dev`, and uploads the run to `router/runs/router-lambda0.5-tau1-seed0/`.
-- Besides the scores, the router run prints how much weight each expert got: over all points, per range bin, and split by which expert was right.
-- This run is one of the 18 of the plan's grid, so it is not repeated later. The other 17 take about 3 hours and will be a background job, started only once that is agreed in the chat.
-- If the notebook restarts and the cell runs again, the finished run is reported from the checkpoint repo and not trained again.
-- **Done on 17 Nov** (63.7% mIoU on `router_dev`; the stacking run was found in the repo, as it should be). Cell 4 keeps this content until the next task is agreed; running it again trains nothing.
+- Cell 4 starts the rest of the router grid as a background job (agreed in the chat on 17 Nov):
+  1. runs the tests of the router code and of the new grid script;
+  2. puts the scans and labels of `router_train` and `router_dev` on the disk and brings both experts' stored outputs back; in a session that still has them, both steps skip;
+  3. starts `scripts/router_grid.py` as the background job `grid`. It trains the runs of the grid that are not in the checkpoint repo yet, one after another: the six settings with seed 0 first, then with seed 1, then with seed 2. Each run is one call of `scripts/train_router.py`, exactly like the first run (about 10 minutes of training, 1 minute of scoring), and is uploaded when it ends. The cell watches the job for half a minute and returns; the job keeps running when the cell has finished and the tab is closed.
+- 17 runs take about 3.3 hours. If the session ends before all are stored, cell 5 says `not running`: run cell 4 again. It brings the files back and carries on with the missing runs; at most the run that was being trained is lost (about 11 minutes).
+- If a run fails, the job goes on with the next one; after two failures in a row it stops. Cell 5 then shows `FAILED`: tell Claude and send the notebook.
+- Running cell 4 while the job is running starts nothing new.
+- Cell 5 shows whether the job is running, the last lines of its log, one line for every run that starts or ends (with its mIoU), and every start and end of the job.
+- Cell 6 prints the tables of every router run stored so far, from the checkpoint repo: the mIoU of each seed with the mean and range per setting, the other scores, the scores per range bin and per class, what the router does with its weights, and the training loss; the two stacking baselines are shown beside them. It can also be run while the job runs.
+- To stop the job on purpose: `sh(f"{PY} scripts/molab/job.py stop --name grid --dir {PERSIST}/jobs", cwd=REPO)`.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
@@ -127,6 +130,7 @@ Earlier contents of cell 4, for the record (all safe to repeat):
 - cell 4 of 17 Nov, router inputs: the router tests, `scripts/restore_data.py --roles router_train`, `scripts/restore_dumps.py --experts spunet cenet --roles router_train`, `scripts/fit_feature_stats.py`.
 - cell 4 of 17 Nov, stacking with seed 0: the router tests, the two restores, `scripts/fit_feature_stats.py` (now with the 38 log-probabilities), `scripts/train_stacking.py --method stacking` and `--method stacking_residual` (54.9% mIoU on `router_dev` each).
 - cell 4 of 17 Nov, stacking with seeds 1 and 2: the two restores, then `scripts/train_stacking.py --method stacking --seed 1`, `--seed 2`, `--method stacking_residual --seed 1`, `--seed 2` (over the three seeds: 54.9, 55.2, 55.1% for plain stacking and 54.9, 54.8, 54.9% for residual stacking).
+- cell 4 of 17 Nov, the first router run: the router and stacking tests, the two restores, `scripts/train_stacking.py --method stacking` (reported from the checkpoint repo; nothing trained), `scripts/train_router.py --lambda-route 0.5 --tau 1` (63.7% mIoU on `router_dev`).
 
 A background job is started, shown and stopped with `scripts/molab/job.py start|status|stop --name NAME --dir {PERSIST}/jobs`. While a job of that name runs, `start` starts nothing new. If `status` says `not running` before the work is finished (for example because molab ended the session), start it again: the training scripts carry on from the last uploaded checkpoint.
 
@@ -177,6 +181,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `14_stacking_seed0.ipynb` | baselines 6 and 6b, seed 0: trained on `router_train`, scored on `router_dev`, 17 Nov |
 | `15_stacking_seeds_1_2.ipynb` | baselines 6 and 6b with seeds 1 and 2, 17 Nov |
 | `16_router_first_run.ipynb` | the first router run: lambda_route 0.5, tau 1, seed 0 (63.7% mIoU on `router_dev`), 17 Nov |
+| `17_router_grid.ipynb` | the other 17 runs of the router grid as a background job, and the tables of all 18 (next, cells 4 to 6) |
 
 `scripts/molab/result/` is git-ignored.
 

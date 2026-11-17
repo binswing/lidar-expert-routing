@@ -13,8 +13,8 @@ torch = pytest.importorskip("torch")
 import fusion_world  # noqa: E402  (tests/fusion_world.py)
 from eval import metrics  # noqa: E402
 from protocol import dumps, splits  # noqa: E402
-from router import data, diagnostics, features, fusion, losses, models, training  # noqa: E402
-from scripts import _common, train_router  # noqa: E402
+from router import data, diagnostics, features, fusion, losses, models, runs, training  # noqa: E402
+from scripts import _common, router_grid, train_router  # noqa: E402
 
 C = 19
 LN2 = math.log(2.0)
@@ -385,3 +385,47 @@ def test_settings_that_make_no_sense_are_refused(world, monkeypatch, capsys):
         assert run(monkeypatch, *bad, *common, "--frames-per-role", 3) == 1
         assert "STOP: --lambda-route and --lambda-balance must not be negative" in capsys.readouterr().out
     assert not (tmp / "results" / "router" / "runs").exists() and uploads == []
+
+
+def test_the_grid_job_trains_real_runs_and_shows_them_together(world, monkeypatch, capsys):
+    """scripts/router_grid.py with the training script behind it: the command lines it issues are accepted, the
+    runs get the names it looks for, and its tables read the reports as they are really written."""
+    tmp, names, uploads, common = world
+    common = fusion_world.make_real(tmp, monkeypatch, names, common)
+    repo = fusion_world.fake_repo(tmp, monkeypatch, uploads)
+
+    def launch(command):   # the job starts one process per run; here the same command line runs in this process
+        assert command[:2] == [sys.executable, str(router_grid.TRAIN)]
+        return run(monkeypatch, *command[2:], *common, "--epochs", 1)
+
+    monkeypatch.setattr(router_grid, "launch", launch)
+    monkeypatch.setattr(sys, "argv", ["router_grid.py", "--seeds", "0"])
+    assert _common.run_masked(router_grid.main) == 0
+    out = capsys.readouterr().out
+    wanted = [run_["name"] for run_ in runs.grid((0,))]
+    assert sorted(path.parent.name for path in repo.rglob("report.json")) == sorted(wanted) and len(uploads) == 6
+    for run_ in runs.grid((0,)):
+        recipe = json.loads((repo / runs.report_path(run_["name"])).read_text())["recipe"]
+        assert (recipe["lambda_route"], recipe["tau"], recipe["seed"]) == (run_["lambda_route"], run_["tau"], 0)
+        assert recipe["lambda_balance"] == runs.LAMBDA_BALANCE
+        assert f"=== grid: {run_['name']} stored after " in out
+    assert "6 runs, 0 in the checkpoint repo, 6 not yet" in out and "6 of 6 runs are in the checkpoint repo" in out
+    lines = out[out.index("=== the router grid on router_dev"):].splitlines()      # the tables, after the six trainings
+    stored = json.loads((repo / runs.report_path("router-lambda1-tau0.25-seed0")).read_text())
+    row = next(line for line in lines if line.startswith("  router, lambda_route 1, tau 0.25 "))
+    assert row.split("|")[1] == f"{100 * stored['dev']['miou']:8.2f} " and row.split("|")[2] == row.split("|")[1] + "   0.00 "
+    assert len([line for line in lines if line.startswith("  router, lambda_route ")]) == 6
+    for label in ("0-10 m", "40+ m", "30 m and more", "car", "traffic-sign", "mean weight on spunet, all points",
+                  "mean weight on spunet, 40+ m", "only spunet right: larger weight on spunet, %",
+                  "only cenet right: mean weight on cenet", "neither right: fused prediction right, %",
+                  "L (all terms, weighted), last epoch", "L_route, first epoch", "L_bal, largest of any epoch and any seed"):
+        cells = next(line for line in lines if line.startswith(f"  {label} ")).split()[-6:]
+        assert len(cells) == 6 and all(cell == "n/a" or float(cell) >= 0 for cell in cells), label
+    weight = next(line for line in lines if line.startswith("  mean weight on spunet, all points ")).split()[-2]
+    assert float(weight) == pytest.approx(stored["routing"]["mean_weight"]["spunet"], abs=6e-4)
+    assert "highest mean mIoU: lambda_route " in out
+    assert "the stacking baselines do not have all seeds in the checkpoint repo" in out
+
+    monkeypatch.setattr(sys, "argv", ["router_grid.py", "--seeds", "0"])
+    assert _common.run_masked(router_grid.main) == 0 and len(uploads) == 6        # started again: nothing is trained
+    assert "=== grid: run" not in capsys.readouterr().out

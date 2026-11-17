@@ -32,13 +32,13 @@ import torch
 
 from eval import metrics
 from protocol import class_weights, dumps, splits
-from router import data, features, files, models, training
+from router import data, features, files, models, runs, training
 from scripts import hf_store
 from scripts._common import results_dir, write_json
 
 TRAIN_ROLE, DEV_ROLE = "router_train", "router_dev"
-RUNS = "router/runs"   # folder in the checkpoint repo and under results/
-RUN_FILES = ("model.pt", "report.json", "dev_frame_confusions.npy")
+RUNS = runs.FOLDER   # folder in the checkpoint repo and under results/
+RUN_FILES = ("model.pt", runs.REPORT, "dev_frame_confusions.npy")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:

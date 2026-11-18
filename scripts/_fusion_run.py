@@ -109,8 +109,13 @@ class Setup:
     stats_file: Path
 
 
-def prepare(args: argparse.Namespace) -> Setup | None:
-    """Check the frames, the experts' outputs and the fitted files. Prints the reason and returns None on a refusal."""
+def prepare(args: argparse.Namespace, unit_temperatures: bool = False) -> Setup | None:
+    """Check the frames, the experts' outputs and the fitted files. Prints the reason and returns None on a refusal.
+
+    With `unit_temperatures` both experts are taken at T = 1 (the RQ2 ablation "T_k = 1", PLAN §10): the fitted
+    temperatures are not read, and the input statistics must be the ones computed at T = 1
+    (scripts/fit_feature_stats.py --unit-temperatures).
+    """
     train_frames = dumps.sample_frames(TRAIN_ROLE, args.frames_per_role)
     dev_frames = dumps.sample_frames(DEV_ROLE, args.frames_per_role)
     splits.check_not_expert(train_frames + dev_frames)
@@ -125,13 +130,17 @@ def prepare(args: argparse.Namespace) -> Setup | None:
             return None
     sources = files.expert_sources(args.dumps)
 
-    temperature_file = fitted_file(args.temperatures, files.TEMPERATURES)
-    temperatures, refusal = files.read_temperatures(temperature_file, sources)
-    stats_file, stats = fitted_file(args.feature_stats, files.FEATURE_STATS), None
+    if unit_temperatures:
+        temperature_file, temperatures, refusal = None, {expert: 1.0 for expert in dumps.EXPERTS}, None
+    else:
+        temperature_file = fitted_file(args.temperatures, files.TEMPERATURES)
+        temperatures, refusal = files.read_temperatures(temperature_file, sources)
+    stats_file = fitted_file(args.feature_stats, files.FEATURE_STATS_UNIT if unit_temperatures else files.FEATURE_STATS)
+    stats = None
     if refusal is None:
         stats, refusal = files.read_feature_stats(stats_file, sources, temperatures, features.NAMES)
     if refusal is None and not sample:
-        for path in (temperature_file, stats_file):
+        for path in (path for path in (temperature_file, stats_file) if path is not None):
             if json.loads(path.read_text(encoding="utf-8")).get("sample_only"):
                 refusal = f"{path} was fitted on a sample of router_train; a real run needs the real file"
     if refusal:
@@ -155,7 +164,8 @@ def base_recipe(args: argparse.Namespace, setup: Setup, method: str, model: str,
 
 
 def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, title: str, recipe: dict,
-            make_objective, make_observer=None, show_extra=None, with_neighbours: bool = False) -> int:
+            make_objective, make_observer=None, show_extra=None, with_neighbours: bool = False,
+            model_options: dict | None = None) -> int:
     """Train and score one run, or report it from the checkpoint repo if it is already there.
 
     `title` names the method and its settings in the printed lines. `make_objective(class_weights)` returns
@@ -163,6 +173,7 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
     `add(model, points, pred)` sees every scored dev scan and whose `report()` is added to the run's report;
     `show_extra(report)` prints that part. With `with_neighbours` every scan also gets its disputed points and
     their nearest neighbours (router/neighbours.py), found in the reading threads; baseline 7 needs them.
+    `model_options` go to models.build (the router's `columns`, for an ablation of PLAN §10).
     """
     train_frames, dev_frames, sample = setup.train_frames, setup.dev_frames, setup.sample
     recipe_sha = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()
@@ -223,7 +234,7 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
               f"{sum(item.rows.nbytes + item.index.nbytes for item in found.values()) / 2**30:.2f} GiB kept", flush=True)
 
     torch.manual_seed(args.seed)
-    model = models.build(method).to(device)
+    model = models.build(method, **(model_options or {})).to(device)
     parameters = models.parameter_count(model)
     print(f"model: {parameters:,} parameters, on {device}", flush=True)
     started = time.time()

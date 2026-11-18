@@ -1,6 +1,7 @@
 """The router: its two extra losses, the model, the objective, the summary of its weights, scripts/train_router.py (PLAN §7)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import sys
@@ -429,3 +430,182 @@ def test_the_grid_job_trains_real_runs_and_shows_them_together(world, monkeypatc
     monkeypatch.setattr(sys, "argv", ["router_grid.py", "--seeds", "0"])
     assert _common.run_masked(router_grid.main) == 0 and len(uploads) == 6        # started again: nothing is trained
     assert "=== grid: run" not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------- the RQ2 ablations (PLAN §10)
+
+def test_a_router_without_a_group_of_inputs_reads_only_the_other_columns():
+    torch.manual_seed(0)
+    full = models.build("router")
+    assert full.columns is None
+    for group, count, parameters in (("geometry", 9, 4_930), ("uncertainty", 5, 4_674)):
+        columns = features.columns_without(group)
+        router = models.build("router", columns=columns)
+        assert router.columns == columns and router.net[0].in_features == count
+        assert models.parameter_count(router) == (count * 64 + 64) + (64 * 64 + 64) + (64 * 2 + 2) == parameters
+        torch.nn.init.normal_(router.net[-1].weight, std=1.0)
+        s = torch.randn(50, 13)
+        changed = s.clone()
+        left_out = [c for c in range(13) if c not in columns]
+        changed[:, left_out] = torch.randn(50, len(left_out)) * 100       # what it does not read cannot change its weights
+        assert torch.equal(router.log_weights(s), router.log_weights(changed))
+        changed[:, columns[0]] += 1.0                                       # what it reads does
+        assert not torch.allclose(router.log_weights(s), router.log_weights(changed))
+        assert torch.equal(router.log_weights(s), router.net(s[:, columns]).log_softmax(dim=1))
+    for bad in ([], [0, 0], [13], [-1]):
+        with pytest.raises(ValueError, match="distinct indices"):
+            models.Router(columns=bad)
+    with pytest.raises(ValueError, match="takes no options"):
+        models.build("stacking", columns=[0, 1])
+
+
+def unit_stats_file(tmp, names):
+    """The input statistics of the training scans at T = 1, as scripts/fit_feature_stats.py --unit-temperatures writes them."""
+    inputs, log_q = features.Statistics(), features.Statistics(size=38)
+    for name in names["router_train"]:
+        frame = data.load_frame(tmp / "dumps", tmp / "data", *splits.parse_frame_id(name))
+        tempered = features.tempered([torch.from_numpy(x) for x in frame.logps], [1.0, 1.0])
+        inputs.add(features.compute(tempered, torch.from_numpy(frame.xyz), torch.from_numpy(frame.intensity),
+                                    torch.from_numpy(frame.lost_pixel)))
+        log_q.add(features.log_q_table(tempered))
+    path = tmp / "feature_stats_t1.json"
+    path.write_text(json.dumps({"sample_only": True, "features": list(features.NAMES), **inputs.result(),
+                                "log_q": log_q.result(), "temperatures": {"spunet": 1.0, "cenet": 1.0},
+                                "unit_temperatures": True, "sources": fusion_world.SOURCE}))
+    return path
+
+
+def without(common: tuple, *options: str) -> tuple:
+    """The common arguments without the given options and their values."""
+    out, skip = [], False
+    for value in common:
+        if skip:
+            skip = False
+        elif value in options:
+            skip = True
+        else:
+            out.append(value)
+    return tuple(out)
+
+
+def sha256(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_ablation_settings_of_a_router_run_show_in_its_recipe_and_its_name(world, monkeypatch, capsys):
+    tmp, names, uploads, common = world
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--without", "geometry", *common, "--frames-per-role", 3,
+               "--epochs", 2) == 0
+    out = capsys.readouterr().out
+    folder = tmp / "results" / "router" / "runs" / "router-lambda1-tau1-without-geometry-seed0"
+    report = json.loads((folder / "report.json").read_text())
+    recipe = report["recipe"]
+    assert report["parameters"] == 4_930 and recipe["model"].startswith("MLP 9 -> 64 -> 64 -> 2")
+    assert recipe["without"] == "geometry" and recipe["inputs"] == [features.NAMES[c] for c in features.columns_without("geometry")]
+    assert "lost_pixel" in recipe["inputs"] and "range_m" not in recipe["inputs"] and "unit_temperatures" not in recipe
+    assert "without the geometry inputs (9 inputs)" in out
+    saved = torch.load(folder / "model.pt", weights_only=False)
+    models.build("router", columns=features.columns_without("geometry")).load_state_dict(saved["state_dict"])
+    assert report["routing"]["points"] == report["dev"]["points"]
+
+    # T = 1: no temperature file is read, and the statistics must be the ones at T = 1
+    unit = without(common, "--temperatures", "--feature-stats")
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--unit-temperatures", *unit, "--feature-stats",
+               tmp / "feature_stats.json", "--frames-per-role", 3, "--epochs", 2) == 1
+    text = capsys.readouterr().out
+    assert "STOP: " in text and "the ones in use are {'spunet': 1.0, 'cenet': 1.0}" in text
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--unit-temperatures", *common, "--frames-per-role", 3) == 1
+    assert "STOP: --temperatures has no use with --unit-temperatures" in capsys.readouterr().out
+    stats = unit_stats_file(tmp, names)
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--unit-temperatures", *unit, "--feature-stats", stats,
+               "--frames-per-role", 3, "--epochs", 2) == 0
+    out = capsys.readouterr().out
+    report = json.loads((tmp / "results" / "router" / "runs" / "router-lambda1-tau1-temperature1-seed0" / "report.json").read_text())
+    recipe = report["recipe"]
+    assert recipe["temperatures"] == {"spunet": 1.0, "cenet": 1.0} and recipe["unit_temperatures"] is True
+    assert report["parameters"] == 5_186 and "without" not in recipe and "T = 1 for both experts" in out
+    assert recipe["feature_stats_sha256"] == sha256(stats)
+    # the fused prediction is that of the experts at T = 1: an untrained router (both weights 1/2) scores like their average
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--unit-temperatures", *unit, "--feature-stats", stats,
+               "--frames-per-role", 3, "--epochs", 1, "--learning-rate", 0, "--run", "untrained-t1") == 0
+    capsys.readouterr()
+    untrained = json.loads((tmp / "results" / "router" / "runs" / "untrained-t1" / "report.json").read_text())
+    evaluator = metrics.Evaluator()
+    for name in names["router_dev"]:
+        frame = data.load_frame(tmp / "dumps", tmp / "data", *splits.parse_frame_id(name))
+        keep = frame.target != metrics.IGNORE
+        evaluator.add(frame.target[keep], frame.xyz[keep],
+                      prob=fusion.mean_of_probabilities([logp[keep] for logp in frame.logps], [1.0, 1.0]))
+    assert untrained["dev"]["miou"] == pytest.approx(evaluator.summary()["miou"], abs=1e-9)
+
+    # a run with the plan's settings has none of the ablation entries in its recipe, so stored runs keep their recipe
+    assert run(monkeypatch, "--lambda-route", 1, "--tau", 1, *common, "--frames-per-role", 3, "--epochs", 1) == 0
+    capsys.readouterr()
+    plain = json.loads((tmp / "results" / "router" / "runs" / "router-lambda1-tau1-seed0" / "report.json").read_text())["recipe"]
+    assert not {"without", "inputs", "unit_temperatures"} & set(plain) and plain["model"].startswith("MLP 13 -> 64")
+    with pytest.raises(SystemExit):                                         # argparse refuses an unknown group
+        run(monkeypatch, "--lambda-route", 1, "--tau", 1, "--without", "colour", *common, "--frames-per-role", 3)
+    assert uploads == []
+
+
+def test_the_ablation_job_trains_real_runs_and_shows_them_beside_the_router_of_gate_2(world, monkeypatch, capsys):
+    """scripts/ablations.py with the real scripts behind it: the command lines it issues are accepted, the statistics
+    at T = 1 are computed and used, the runs get the names it looks for, and its tables read the real reports."""
+    from scripts import ablations, fit_feature_stats, gate2
+    tmp, names, uploads, common = world
+    common = fusion_world.make_real(tmp, monkeypatch, names, common)
+    repo = fusion_world.fake_repo(tmp, monkeypatch, uploads)
+    (repo / "router").mkdir(parents=True)
+    (repo / gate2.STORED).write_text(json.dumps({"choices": {"router": {"lambda_route": 1.0, "tau": 1.0}}}))
+    for tau in runs.TAU:                                          # the grid's runs at lambda_route 1, seed 0
+        assert run(monkeypatch, "--lambda-route", 1, "--tau", tau, *common, "--epochs", 1) == 0
+    capsys.readouterr()
+
+    def launch(command):   # the job starts one process per script; here the same command line runs in this process
+        if command[1] == str(ablations.FIT_STATS):
+            monkeypatch.setattr(sys, "argv", ["fit_feature_stats.py", *map(str, [*command[2:], "--dumps", tmp / "dumps",
+                                                                                 "--data-root", tmp / "data", "--workers", 2])])
+            return _common.run_masked(fit_feature_stats.main)
+        assert command[1] == str(ablations.TRAIN)
+        given = without(common, "--temperatures", "--feature-stats") if "--unit-temperatures" in command else common
+        return run(monkeypatch, *command[2:], *given, "--epochs", 1)
+
+    monkeypatch.setattr(ablations, "launch", launch)
+    monkeypatch.setattr(sys, "argv", ["ablations.py", "--seeds", "0"])
+    assert _common.run_masked(ablations.main) == 0
+    out = capsys.readouterr().out
+    plan = runs.ablations(1.0, 1.0, (0,))
+    for item in plan:
+        stored = json.loads((repo / runs.report_path(item["name"])).read_text())
+        assert stored["sample_only"] is False and stored["recipe"]["seed"] == 0, item["name"]
+        assert f"=== ablations: {item['name']} stored after " in out
+    recipes = {item["ablation"]: json.loads((repo / runs.report_path(item["name"])).read_text())["recipe"] for item in plan}
+    assert recipes["lambda_route 0 (no L_route)"]["lambda_route"] == 0
+    assert recipes["lambda_balance 0 (no L_bal)"]["lambda_balance"] == 0
+    assert recipes["without the uncertainty inputs"]["inputs"] == ["range_m", "elevation_rad", "intensity", "log_density",
+                                                                   "lost_pixel"]
+    assert recipes["T_k = 1"]["temperatures"] == {"spunet": 1.0, "cenet": 1.0}
+    assert [recipes[f"tau {t:g}"]["tau"] for t in runs.TAU_SWEEP] == list(runs.TAU_SWEEP)
+    t1 = json.loads((repo / "router" / "feature_stats_t1.json").read_text())
+    assert t1["sample_only"] is False and t1["temperatures"] == {"spunet": 1.0, "cenet": 1.0}
+    assert recipes["T_k = 1"]["feature_stats_sha256"] == sha256(repo / "router" / "feature_stats_t1.json")
+    assert "9 runs, 0 in the checkpoint repo, 9 not yet" in out and "9 of 9 runs are in the checkpoint repo" in out
+    main_report = json.loads((repo / runs.report_path("router-lambda1-tau1-seed0")).read_text())
+    lines = out[out.index("=== the RQ2 ablations on router_dev"):].splitlines()
+    main_row = next(line for line in lines if line.startswith("  router of Gate 2 "))
+    assert main_row.split("|")[1] == f"{100 * main_report['dev']['miou']:8.2f} "
+    for item in plan:
+        line = next(line for line in lines if line.startswith(f"  {item['ablation']} ") and "|" in line)
+        stored = json.loads((repo / runs.report_path(item["name"])).read_text())
+        assert line.split("|")[1] == f"{100 * stored['dev']['miou']:8.2f} "
+        difference = 100 * (stored["dev"]["miou"] - main_report["dev"]["miou"])
+        assert line.split("|")[3].split()[0] == f"{difference:+.2f}"
+    sweep = out[out.index("the tau sweep at lambda_route 1"):].splitlines()[1:7]
+    assert [line.split()[1] for line in sweep] == ["0.1", "0.25", "0.5", "1", "2", "4"]
+    for label in ("0-10 m", "car", "mean weight on spunet, all points", "only cenet right: larger weight on cenet, %"):
+        cells = next(line for line in lines if line.startswith(f"  {label} ")).split()[-6:]
+        assert len(cells) == 6 and all(cell == "n/a" or float(cell) >= 0 for cell in cells), label
+
+    count = len(uploads)
+    monkeypatch.setattr(sys, "argv", ["ablations.py", "--seeds", "0"])
+    assert _common.run_masked(ablations.main) == 0 and len(uploads) == count     # started again: nothing is trained

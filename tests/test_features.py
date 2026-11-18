@@ -344,3 +344,71 @@ def test_statistics_in_the_repo_are_reused_and_old_ones_replaced(world, monkeypa
     out = capsys.readouterr().out
     assert "cannot be used" in out and "run scripts/fit_feature_stats.py again" in out and len(uploads) == 3
     assert "log_q" in json.loads(uploads[2][1]["router/feature_stats.json"])
+
+
+# ---------------------------------------------------------------------------- the RQ2 ablations (PLAN §10)
+
+def test_the_groups_of_inputs_an_ablation_leaves_out():
+    from router import runs
+    assert set(features.INPUT_GROUPS) == set(runs.WITHOUT) == {"geometry", "uncertainty"}
+    assert features.INPUT_GROUPS["geometry"] == ("range_m", "elevation_rad", "intensity", "log_density")
+    assert features.INPUT_GROUPS["uncertainty"] == tuple(NAMES[:8])
+    # the two groups do not overlap, and only lost_pixel is in neither
+    assert set(NAMES) - set(features.INPUT_GROUPS["geometry"]) - set(features.INPUT_GROUPS["uncertainty"]) == {"lost_pixel"}
+    assert features.columns_without("geometry") == [0, 1, 2, 3, 4, 5, 6, 7, 12]
+    assert features.columns_without("uncertainty") == [8, 9, 10, 11, 12]
+    with pytest.raises(ValueError, match="unknown group of inputs"):
+        features.columns_without("lost_pixel")
+
+
+def unit_statistics(tmp, names) -> dict:
+    tables = []
+    for name in names:
+        frame = data.load_frame(tmp / "dumps", tmp / "data", *splits.parse_frame_id(name))
+        tables.append(torch_inputs(frame.logps, [1.0, 1.0], frame.xyz, frame.intensity, frame.lost_pixel))
+    everything = torch.cat(tables).double().numpy()
+    return {"points": len(everything), "mean": everything.mean(axis=0), "std": everything.std(axis=0)}
+
+
+def test_statistics_at_t_1_read_no_temperatures_and_are_stored_under_their_own_name(world, monkeypatch, capsys):
+    tmp, names, uploads = world
+    # a sample: no temperature file exists anywhere, and none is needed
+    assert run(monkeypatch, *args(tmp), "--unit-temperatures", "--frames-per-role", 3) == 0
+    out = capsys.readouterr().out
+    path = tmp / "results" / "router" / "feature_stats_t1_sample.json"
+    report = json.loads(path.read_text())
+    expected = unit_statistics(tmp, names)
+    assert report["temperatures"] == {"spunet": 1.0, "cenet": 1.0} and report["unit_temperatures"] is True
+    assert report["sample_only"] is True and report["points"] == expected["points"]
+    assert report["mean"] == pytest.approx(expected["mean"].tolist(), abs=1e-6)
+    assert report["std"] == pytest.approx(expected["std"].tolist(), abs=1e-6)
+    assert report["mean"] != pytest.approx(expected_statistics(tmp, names)["mean"].tolist(), abs=1e-3)   # not those at T_k
+    assert "(T = 1 for both: the RQ2 ablation)" in out and uploads == []
+    assert not (tmp / "results" / "router" / "feature_stats_sample.json").exists()
+    stats, refusal = files.read_feature_stats(path, SOURCE, {"spunet": 1.0, "cenet": 1.0}, features.NAMES)
+    assert refusal is None and stats["mean"] == report["mean"]
+    assert "the ones in use are" in files.read_feature_stats(path, SOURCE, T, features.NAMES)[1]   # never taken for T_k
+
+    # the whole role: uploaded as router/feature_stats_t1.json, and reused once it is in the repo
+    monkeypatch.setattr(splits, "frames", lambda role: tuple(names))
+    assert run(monkeypatch, *args(tmp), "--unit-temperatures") == 0
+    assert "uploaded to the checkpoint repo as router/feature_stats_t1.json" in capsys.readouterr().out
+    assert list(uploads[0][1]) == [files.FEATURE_STATS_UNIT] == ["router/feature_stats_t1.json"]
+    in_repo = dict(uploads[0][1])
+
+    def download(kind, name, local_dir):
+        target = local_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(in_repo[name])
+        return target
+
+    monkeypatch.setattr(hf_store, "listing", lambda kind: sorted(in_repo))
+    monkeypatch.setattr(hf_store, "download", download)
+    assert run(monkeypatch, *args(tmp), "--unit-temperatures") == 0
+    assert "already holds these statistics" in capsys.readouterr().out and len(uploads) == 1
+    # the statistics at T_k are a file of their own: one at T = 1 in the repo is not taken for them
+    assert run(monkeypatch, *args(tmp), "--temperatures", temperatures_file(tmp / "t.json")) == 0
+    assert "already holds" not in capsys.readouterr().out and list(uploads[1][1]) == ["router/feature_stats.json"]
+
+    assert run(monkeypatch, *args(tmp), "--unit-temperatures", "--temperatures", tmp / "t.json") == 1
+    assert "STOP: --temperatures has no use with --unit-temperatures" in capsys.readouterr().out and len(uploads) == 2

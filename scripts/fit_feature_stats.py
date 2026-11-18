@@ -15,6 +15,11 @@ repo as router/feature_stats.json. The file names the expert checkpoints and the
 temperatures it belongs to. With --frames-per-role the statistics come from a sample
 of the split: for tests only, never uploaded.
 
+With --unit-temperatures both experts are taken at T = 1 instead of their fitted
+temperatures, for the RQ2 ablation "T_k = 1" (PLAN §10): written as
+results/router/feature_stats_t1.json and stored as router/feature_stats_t1.json.
+The fitted temperatures are then not read.
+
 Safe to repeat: if the checkpoint repo already holds statistics for these expert
 checkpoints, temperatures and inputs, they are fetched and nothing is computed
 (--force computes again). Trained models are tied to the exact file.
@@ -63,7 +68,13 @@ def main() -> int:
     parser.add_argument("--no-upload", action="store_true", help="write the result locally only")
     parser.add_argument("--force", action="store_true", help="compute again even if the checkpoint repo holds the statistics")
     parser.add_argument("--workers", type=int, default=8, help="parallel readers of the per-frame files")
+    parser.add_argument("--unit-temperatures", action="store_true",
+                        help=f"T = 1 for both experts (the RQ2 ablation 'T_k = 1'); stored as {files.FEATURE_STATS_UNIT}")
     args = parser.parse_args()
+    if args.unit_temperatures and args.temperatures is not None:
+        print("STOP: --temperatures has no use with --unit-temperatures, which takes T = 1 for both experts")
+        return 1
+    name_in_repo = files.FEATURE_STATS_UNIT if args.unit_temperatures else files.FEATURE_STATS
 
     frames = dumps.sample_frames(ROLE, args.frames_per_role)
     splits.check_not_expert(frames)
@@ -79,22 +90,26 @@ def main() -> int:
         return 1
     sources = files.expert_sources(args.dumps)
 
-    temperature_file = args.temperatures or results_dir("router") / "temperatures.json"
-    if not temperature_file.exists() and args.temperatures is None:
-        hf_store.check("checkpoints", write=False)
-        hf_store.download("checkpoints", files.TEMPERATURES, results_dir("router").parent)
-        print(f"temperatures fetched from the checkpoint repo ({files.TEMPERATURES})", flush=True)
-    temperatures, refusal = files.read_temperatures(temperature_file, sources)
-    if refusal is None and json.loads(temperature_file.read_text(encoding="utf-8")).get("sample_only") and not sample:
-        refusal = f"{temperature_file} holds temperatures from a sample fit; the statistics of the whole split need the real ones"
+    if args.unit_temperatures:
+        temperatures, refusal = {expert: 1.0 for expert in dumps.EXPERTS}, None
+    else:
+        temperature_file = args.temperatures or results_dir("router") / "temperatures.json"
+        if not temperature_file.exists() and args.temperatures is None:
+            hf_store.check("checkpoints", write=False)
+            hf_store.download("checkpoints", files.TEMPERATURES, results_dir("router").parent)
+            print(f"temperatures fetched from the checkpoint repo ({files.TEMPERATURES})", flush=True)
+        temperatures, refusal = files.read_temperatures(temperature_file, sources)
+        if refusal is None and json.loads(temperature_file.read_text(encoding="utf-8")).get("sample_only") and not sample:
+            refusal = (f"{temperature_file} holds temperatures from a sample fit; the statistics of the whole split "
+                       "need the real ones")
     if refusal:
         print("STOP: " + refusal)
         return 1
     if upload:
         found = hf_store.check("checkpoints", write=True)
         print(f"checkpoint repo: {found['repo']} (private, writable)", flush=True)
-        if files.FEATURE_STATS in set(hf_store.listing("checkpoints")) and not args.force:
-            stored_file = hf_store.download("checkpoints", files.FEATURE_STATS, results_dir("router").parent)
+        if name_in_repo in set(hf_store.listing("checkpoints")) and not args.force:
+            stored_file = hf_store.download("checkpoints", name_in_repo, results_dir("router").parent)
             stored, refusal = files.read_feature_stats(stored_file, sources, temperatures, features.NAMES)
             if refusal is None and not stored.get("sample_only"):
                 print(f"\n=== the checkpoint repo already holds these statistics ({stored['points']:,} points of "
@@ -106,7 +121,8 @@ def main() -> int:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     scale = [temperatures[expert] for expert in dumps.EXPERTS]
     print(f"router inputs of {len(frames)} frames of {ROLE}" + (" (A SAMPLE of the split)" if sample else "")
-          + f", on {device}; temperatures: " + ", ".join(f"{e} {temperatures[e]:.4f}" for e in dumps.EXPERTS), flush=True)
+          + f", on {device}; temperatures: " + ", ".join(f"{e} {temperatures[e]:.4f}" for e in dumps.EXPERTS)
+          + (" (T = 1 for both: the RQ2 ablation)" if args.unit_temperatures else ""), flush=True)
     statistics = features.Statistics(device=device)
     log_q_statistics = features.Statistics(size=len(dumps.EXPERTS) * dumps.NUM_CLASSES, device=device)
     started = time.time()
@@ -125,7 +141,10 @@ def main() -> int:
                         **log_q_statistics.result()},
               "temperatures": temperatures, "sources": sources, "voxel_m": features.VOXEL_M,
               "seconds": round(time.time() - started, 1)}
-    path = results_dir("router") / ("feature_stats_sample.json" if sample else "feature_stats.json")
+    if args.unit_temperatures:
+        report["unit_temperatures"] = True
+    stem = Path(name_in_repo).stem   # feature_stats or feature_stats_t1
+    path = results_dir("router") / (f"{stem}_sample.json" if sample else f"{stem}.json")
     write_json(path, report)
 
     print(f"\n=== router inputs on {ROLE}: {len(frames)} frames, {result['points']:,} points"
@@ -141,8 +160,8 @@ def main() -> int:
               f"{max(log_q_result['std'][part]):.2f}, smallest value {min(log_q_result['min'][part]):.1f}")
     print(f"written: {path}")
     if upload:
-        hf_store.upload("checkpoints", {files.FEATURE_STATS: path})
-        print(f"uploaded to the checkpoint repo as {files.FEATURE_STATS}")
+        hf_store.upload("checkpoints", {name_in_repo: path})
+        print(f"uploaded to the checkpoint repo as {name_in_repo}")
     else:
         print("not uploaded" + (" (statistics of a sample are never uploaded)" if sample else ""))
     return 0

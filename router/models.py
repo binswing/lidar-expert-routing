@@ -63,15 +63,27 @@ class Stacking(nn.Module):
 
 
 class Router(nn.Module):
-    def __init__(self, inputs: int = len(features.NAMES), hidden: int = 64, experts: int = len(dumps.EXPERTS)):
+    """`columns`, if given, are the indices of the 13 router inputs this router reads (an ablation of PLAN §10,
+    RQ2); it is still handed all 13 and picks those columns itself. Without `columns` it reads all of them."""
+
+    def __init__(self, inputs: int = len(features.NAMES), hidden: int = 64, experts: int = len(dumps.EXPERTS),
+                 columns: list[int] | None = None):
         super().__init__()
+        self.columns = None if columns is None else [int(c) for c in columns]
+        if self.columns is not None:
+            if not self.columns or len(set(self.columns)) != len(self.columns) or not all(
+                    0 <= c < len(features.NAMES) for c in self.columns):
+                raise ValueError(f"columns must be distinct indices into the {len(features.NAMES)} router inputs, got {columns}")
+            inputs = len(self.columns)
         self.net = nn.Sequential(nn.Linear(inputs, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU(),
                                  nn.Linear(hidden, experts))
         nn.init.zeros_(self.net[-1].weight)
         nn.init.zeros_(self.net[-1].bias)
 
     def log_weights(self, s: torch.Tensor) -> torch.Tensor:
-        """ln w, (N, experts). `s` is (N, inputs), the standardised router inputs."""
+        """ln w, (N, experts). `s` is (N, 13), the standardised router inputs."""
+        if self.columns is not None:
+            s = s[:, self.columns]
         return torch.log_softmax(self.net(s), dim=1)
 
     @staticmethod
@@ -119,11 +131,14 @@ class AMVNetHead(nn.Module):
         return out
 
 
-def build(method: str) -> nn.Module:
+def build(method: str, **options) -> nn.Module:
+    """The model of a method. `options` go to the router only (its `columns`); the other methods take none."""
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}'; expected one of {METHODS}")
     if method == "router":
-        return Router()
+        return Router(**options)
+    if options:
+        raise ValueError(f"{method} takes no options, got {sorted(options)}")
     if method == "amvnet":
         return AMVNetHead()
     return Stacking(residual=method == "stacking_residual")

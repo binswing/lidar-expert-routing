@@ -2,6 +2,7 @@
 
     router/temperatures.json     one temperature per expert        scripts/fit_temperatures.py
     router/feature_stats.json    mean and std of every router input scripts/fit_feature_stats.py
+    router/feature_stats_t1.json the same at T = 1 for both experts   scripts/fit_feature_stats.py --unit-temperatures
     router/weights.json          the weights of baselines 4 and 5   scripts/fit_weights.py
 
 The names are paths inside the private checkpoint repo and under results/. Each
@@ -18,6 +19,7 @@ from protocol import dumps
 
 TEMPERATURES = "router/temperatures.json"
 FEATURE_STATS = "router/feature_stats.json"
+FEATURE_STATS_UNIT = "router/feature_stats_t1.json"   # for the RQ2 ablation "T_k = 1" (PLAN §10)
 WEIGHTS = "router/weights.json"
 
 

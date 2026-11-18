@@ -5,7 +5,8 @@ with seeds 0, 1 and 2: 18 runs. A finished run is kept in the checkpoint repo un
 router/runs/<name>/ with its report.json (scripts/_fusion_run.py). This module names
 the runs, pulls the numbers of the tables out of a report, and takes the mean and
 the range (largest minus smallest) over the seeds, which is what the decision rule
-of §6 compares. Needs no torch.
+of §6 compares. It also lists the runs of the RQ2 ablations (§10), each of which
+changes one thing in the configuration fixed at Gate 2. Needs no torch.
 """
 from __future__ import annotations
 
@@ -30,14 +31,22 @@ EXPECTED = {   # every baseline the second comparison of PLAN §6 looks at, and 
        if not (method in ("class_weights", "global_weights") and variant == "as-stored")},
     **{f"{method} ({label})": None for method, label in LEARNED.items()}}
 LOSS_PARTS = ("loss", "cross_entropy", "lovasz", "route", "balance")   # in the epoch records of a run
+# the RQ2 ablations (PLAN §10; choices agreed on 18 Nov, §16)
+WITHOUT = ("geometry", "uncertainty")   # groups of router inputs that can be left out (router/features.py INPUT_GROUPS)
+TAU_SWEEP = (0.1, 0.5, 2.0, 4.0)        # beside the grid's 0.25 and 1
 
 
 def run_name(lambda_route: float, tau: float, seed: int, lambda_balance: float = LAMBDA_BALANCE,
-             balance_floor: float = BALANCE_FLOOR) -> str:
-    """The name of a router run. lambda_balance and the floor appear only when they are not the plan's defaults."""
+             balance_floor: float = BALANCE_FLOOR, without: str | None = None, unit_temperatures: bool = False) -> str:
+    """The name of a router run. lambda_balance and the floor appear only when they are not the plan's defaults;
+    a group of inputs left out and T = 1 only when an ablation asks for them."""
+    if without is not None and without not in WITHOUT:
+        raise ValueError(f"unknown group of inputs '{without}'; expected one of {WITHOUT}")
     return (f"router-lambda{lambda_route:g}-tau{tau:g}"
             + (f"-balance{lambda_balance:g}" if lambda_balance != LAMBDA_BALANCE else "")
             + (f"-floor{balance_floor:g}" if balance_floor != BALANCE_FLOOR else "")
+            + (f"-without-{without}" if without else "")
+            + ("-temperature1" if unit_temperatures else "")
             + f"-seed{seed}")
 
 
@@ -50,6 +59,38 @@ def grid(seeds: tuple[int, ...] = SEEDS) -> list[dict]:
     """Every run of the grid in the order it is trained: all six configurations with the first seed, then the next seed."""
     return [{"lambda_route": lambda_route, "tau": tau, "seed": seed, "name": run_name(lambda_route, tau, seed)}
             for seed in seeds for lambda_route in LAMBDA_ROUTE for tau in TAU]
+
+
+def ablations(lambda_route: float, tau: float, seeds: tuple[int, ...] = SEEDS) -> list[dict]:
+    """The runs of the RQ2 ablations around the configuration (lambda_route, tau), in the order they are trained:
+    every ablation with the first seed, then the next seed.
+
+    Each entry: "ablation" (what it changes), the settings of scripts/train_router.py ("lambda_route", "tau",
+    "lambda_balance", "without", "unit_temperatures"), "seed", "name" (its run_name) and "arguments" (its
+    command line, without the script).
+    """
+    changes = [("lambda_route 0 (no L_route)", {"lambda_route": 0.0}),
+               ("lambda_balance 0 (no L_bal)", {"lambda_balance": 0.0}),
+               ("without the geometry inputs", {"without": "geometry"}),
+               ("without the uncertainty inputs", {"without": "uncertainty"}),
+               ("T_k = 1", {"unit_temperatures": True}),
+               *[(f"tau {value:g}", {"tau": value}) for value in TAU_SWEEP if value != tau]]
+    out = []
+    for seed in seeds:
+        for label, change in changes:
+            settings = {"lambda_route": lambda_route, "tau": tau, "lambda_balance": LAMBDA_BALANCE, "without": None,
+                        "unit_temperatures": False, **change}
+            arguments = ["--lambda-route", f"{settings['lambda_route']:g}", "--tau", f"{settings['tau']:g}", "--seed", str(seed)]
+            if settings["lambda_balance"] != LAMBDA_BALANCE:
+                arguments += ["--lambda-balance", f"{settings['lambda_balance']:g}"]
+            if settings["without"]:
+                arguments += ["--without", settings["without"]]
+            if settings["unit_temperatures"]:
+                arguments.append("--unit-temperatures")
+            name = run_name(settings["lambda_route"], settings["tau"], seed, settings["lambda_balance"],
+                            without=settings["without"], unit_temperatures=settings["unit_temperatures"])
+            out.append({"ablation": label, **settings, "seed": seed, "name": name, "arguments": arguments})
+    return out
 
 
 def numbers(report: dict) -> dict[str, float | None]:

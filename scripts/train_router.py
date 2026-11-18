@@ -22,6 +22,12 @@ router/runs/<run>/ and reported from there when the script is called again.
 The grid of the plan is lambda_route in {0.1, 0.5, 1} times tau in {0.25, 1}, with
 seeds 0, 1, 2. The default name of a run is router-lambda<lambda_route>-tau<tau>-seed<seed>
 (router/runs.py). scripts/router_grid.py trains the whole grid and shows it together.
+
+Two settings exist for the RQ2 ablations (PLAN §10; scripts/ablations.py trains them):
+--without geometry|uncertainty leaves that group of inputs out (router/features.py
+INPUT_GROUPS), and --unit-temperatures takes both experts at T = 1, for the inputs and
+for the fused prediction, with the input statistics computed at T = 1
+(scripts/fit_feature_stats.py --unit-temperatures). Either one shows in the run's name.
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protocol import dumps  # noqa: E402
-from router import diagnostics, runs, training  # noqa: E402
+from router import diagnostics, features, runs, training  # noqa: E402
 from scripts import _fusion_run  # noqa: E402
 from scripts._common import run_masked  # noqa: E402
 
@@ -86,35 +92,51 @@ def main() -> int:
     parser.add_argument("--lambda-balance", type=float, default=LAMBDA_BALANCE, help="weight of L_bal")
     parser.add_argument("--balance-floor", type=float, default=BALANCE_FLOOR,
                         help="L_bal acts below this share of the largest possible entropy, ln(number of experts)")
+    parser.add_argument("--without", choices=runs.WITHOUT, help="leave this group of inputs out (an RQ2 ablation)")
+    parser.add_argument("--unit-temperatures", action="store_true",
+                        help="both experts at T = 1 instead of their fitted temperatures (an RQ2 ablation)")
     _fusion_run.add_arguments(parser)
     args = parser.parse_args()
     if args.lambda_route < 0 or args.lambda_balance < 0 or not args.tau > 0 or not 0 <= args.balance_floor <= 1:
         print("STOP: --lambda-route and --lambda-balance must not be negative, --tau must be positive, "
               "--balance-floor must lie in 0..1")
         return 1
-    setup = _fusion_run.prepare(args)
+    if args.unit_temperatures and args.temperatures is not None:
+        print("STOP: --temperatures has no use with --unit-temperatures, which takes T = 1 for both experts")
+        return 1
+    setup = _fusion_run.prepare(args, unit_temperatures=args.unit_temperatures)
     if setup is None:
         return 1
+    columns = None if args.without is None else features.columns_without(args.without)
+    inputs = len(features.NAMES) if columns is None else len(columns)
     edges = list(training.range_edges())
     h_floor = args.balance_floor * math.log(len(dumps.EXPERTS))
     recipe = _fusion_run.base_recipe(
         args, setup, "router",
-        model="MLP 13 -> 64 -> 64 -> 2, ReLU; weights = softmax of its output; last layer starts at zero; "
+        model=f"MLP {inputs} -> 64 -> 64 -> 2, ReLU; weights = softmax of its output; last layer starts at zero; "
               "prediction = sum_k w_k softmax(logp_k / T_k)",
         loss="per scan, labelled points only: L_seg (cross-entropy weighted by -ln f_c of router_train, plus Lovasz-Softmax) "
              "+ lambda_route * mean KL(r || w), r_k proportional to q_k(y)^(1/tau), no gradient through r "
              "+ lambda_balance * sum over the range bins of max(0, h_floor - H(mean w in the bin))")
     recipe.update(lambda_route=args.lambda_route, tau=args.tau, lambda_balance=args.lambda_balance, h_floor=h_floor,
                   range_bin_edges_m=[edge for edge in edges if math.isfinite(edge)])
-    run = args.run or runs.run_name(args.lambda_route, args.tau, args.seed, args.lambda_balance, args.balance_floor)
+    if columns is not None:   # only for an ablation, so that the recipe of every other run stays as it was
+        recipe.update(without=args.without, inputs=[features.NAMES[c] for c in columns])
+    if args.unit_temperatures:
+        recipe["unit_temperatures"] = True
+    run = args.run or runs.run_name(args.lambda_route, args.tau, args.seed, args.lambda_balance, args.balance_floor,
+                                    without=args.without, unit_temperatures=args.unit_temperatures)
 
     def make_objective(class_weights: torch.Tensor):
         return training.router_objective(class_weights, lambda_route=args.lambda_route, tau=args.tau,
                                          lambda_balance=args.lambda_balance, h_floor=h_floor, bins=len(edges) - 1)
 
-    title = f"router, lambda_route {args.lambda_route:g}, tau {args.tau:g}, lambda_balance {args.lambda_balance:g}"
+    title = (f"router, lambda_route {args.lambda_route:g}, tau {args.tau:g}, lambda_balance {args.lambda_balance:g}"
+             + (f", without the {args.without} inputs ({inputs} inputs)" if columns is not None else "")
+             + (", T = 1 for both experts" if args.unit_temperatures else ""))
     return _fusion_run.execute(args, setup, run=run, method="router", title=title, recipe=recipe,
-                               make_objective=make_objective, make_observer=Observer, show_extra=show_routing)
+                               make_objective=make_objective, make_observer=Observer, show_extra=show_routing,
+                               model_options=None if columns is None else {"columns": columns})
 
 
 if __name__ == "__main__":

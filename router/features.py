@@ -28,7 +28,20 @@ VOXEL_M = 0.5
 EXPERT_FEATURES = ("max_prob", "entropy", "margin")
 NAMES = (*(f"{expert}_{name}" for expert in dumps.EXPERTS for name in EXPERT_FEATURES),
          "disagreement", "js_divergence", "range_m", "elevation_rad", "intensity", "log_density", "lost_pixel")
+# the groups of inputs that an ablation of PLAN §10 (RQ2) leaves out; lost_pixel belongs to neither
+INPUT_GROUPS = {
+    "uncertainty": (*(f"{expert}_{name}" for expert in dumps.EXPERTS for name in EXPERT_FEATURES),
+                    "disagreement", "js_divergence"),
+    "geometry": ("range_m", "elevation_rad", "intensity", "log_density"),
+}
 _VOXEL_OFFSET, _VOXEL_SPAN = 1 << 20, 1 << 21   # voxel indices are shifted to 0.._VOXEL_SPAN-1 before they are combined
+
+
+def columns_without(group: str) -> list[int]:
+    """The indices into NAMES of every input outside `group` (a key of INPUT_GROUPS), in the order of NAMES."""
+    if group not in INPUT_GROUPS:
+        raise ValueError(f"unknown group of inputs '{group}'; expected one of {sorted(INPUT_GROUPS)}")
+    return [index for index, name in enumerate(NAMES) if name not in INPUT_GROUPS[group]]
 
 
 def tempered(logps: list[torch.Tensor], temperatures: list[float]) -> list[torch.Tensor]:

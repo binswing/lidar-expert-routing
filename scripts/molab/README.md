@@ -190,7 +190,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `19_baseline7.ipynb` | baseline 7 with three seeds (mean 62.14% mIoU on `router_dev`) and the re-fit of baselines 4 and 5 (59.62% and 61.39%) as a background job; the grid table with every baseline, 18 Nov |
 | `20_gate2.ipynb` | the Gate 2 summary on `router_dev`: the three choices, both rules (both hold), the block bootstrap and gap closed, 18 Nov |
 | `21_ablations.ipynb` | the RQ2 ablations: 27 runs around the router of Gate 2 as a background job, and their tables (four of the removals lower by the rule; no balance loss changes nothing; τ 0.1 to 4 gives 63.78% to 63.94%), 313.5 min, 18 Nov |
-| `22_calibration.ipynb` | the calibrators of baseline 8 and the calibration head, fitted on `router_dev` for the 20 methods as a background job, and their tables (next, cells 4 to 6) |
+| `22_calibration.ipynb` | the calibrators of baseline 8 and the calibration head, fitted on `router_dev` for the 20 methods as a background job (fitted on 19 Nov, about 2 h; this notebook is of a later session that found all 20 stored), and their tables |
 
 `scripts/molab/result/` is git-ignored.
 

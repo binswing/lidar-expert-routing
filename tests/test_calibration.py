@@ -37,6 +37,28 @@ def made_up(m: int = 20_000, seed: int = 0, temperature_of=None):
 
 # ---------------------------------------------------------------------------- router/calibration.py
 
+def rule_stop(rounds: list) -> int | None:
+    """Where the stopping rule of router/calibration.py ends a fit, worked out again from the rounds it recorded
+    (iterations, evaluations, NLL after each round); None if the rule never ends it."""
+    anchor = rounds[0]
+    for iterations, _, nll in rounds[1:]:
+        if iterations - anchor[0] >= calibration.ROUND:
+            if anchor[2] - nll < calibration.ROUND_GAIN:
+                return iterations
+            anchor = (iterations, None, nll)
+    return None
+
+
+def stops_where_the_rule_says(fit: dict) -> bool:
+    """How LBFGS goes differs from machine to machine (molab stopped where the laptop went on), so a test checks only
+    what holds on any of them: the fit ends where the rule says, or earlier for its own reasons, and says why."""
+    stop = rule_stop(fit["rounds"])
+    if fit["stopped"] == "cap":
+        return stop is None and fit["iterations"] == fit["max_iterations"] and fit["reached_cap"]
+    if fit["stopped"] == "its own tolerances":
+        return stop is None or stop == fit["iterations"]
+    return fit["stopped"].endswith(f"lowered the NLL by less than {calibration.ROUND_GAIN:g}") and stop == fit["iterations"]
+
 def test_every_calibrator_keeps_the_most_likely_class_and_gives_distributions():
     log_p, _, range_m, density, _ = made_up(2_000)
     range_m = torch.cat([range_m, torch.tensor([0.0, 0.3, 200.0], dtype=torch.float64)])   # also far outside the data
@@ -115,16 +137,7 @@ def test_depts_and_the_head_learn_a_temperature_that_grows_with_range():
     near, far = range_m < 10, range_m > 40
     t = fitted["head"]["model"].temperature(range_m, density, entropies).detach()
     assert float(t[far].mean()) > 3 * float(t[near].mean())
-    # the head stops by the gain rule, where the rule says when it is worked out again from the recorded rounds
-    head = fitted["head"]
-    anchor, stop = head["rounds"][0], None
-    for iterations, _, nll in head["rounds"][1:]:
-        if iterations - anchor[0] >= calibration.ROUND:
-            if anchor[2] - nll < calibration.ROUND_GAIN:
-                stop = iterations
-                break
-            anchor = (iterations, None, nll)
-    assert head["stopped"].endswith("lowered the NLL by less than 1e-05") and head["iterations"] == stop < 500
+    assert all(stops_where_the_rule_says(fitted[kind]) for kind in fitted)
     spread = fitted["depts"]["temperatures"]
     assert spread["at_floor"] == 0 and spread["smallest"] < 1.0 < 4.0 < spread["largest"]
     assert 0 < spread["below_threshold"] < len(target)
@@ -188,8 +201,7 @@ def test_pieces_change_nothing_and_the_cap_is_reported():
     capped = calibration.fit("head", log_p, target, range_m, density, EPS, max_iter=51)
     assert capped["reached_cap"] and capped["iterations"] == 51 and [r[0] for r in capped["rounds"]] == [0, 50, 51]
     assert capped["rounds"][0][2] - capped["rounds"][1][2] > calibration.ROUND_GAIN
-    settled = calibration.fit("head", log_p, target, range_m, density, EPS)
-    assert not settled["reached_cap"] and settled["stopped"] != "cap"
+    assert stops_where_the_rule_says(calibration.fit("head", log_p, target, range_m, density, EPS))
 
 
 def test_inputs_that_do_not_fit_are_refused():

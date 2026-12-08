@@ -6,7 +6,7 @@ A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser 
 
 The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). This README is a summary; where they differ, the plan wins.
 
-## Status (15 Nov 2026)
+## Status (9 Dec 2026)
 
 | Part | State |
 | --- | --- |
@@ -32,7 +32,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Calibration: baseline 8 (global temperature, DeptS) and the calibration head (`router/calibration.py`, `router/methods.py`, `scripts/fit_calibration.py`) | code written and tested on the laptop, 18 Nov: each fitted by NLL on `router_dev` for the 20 methods (each seed apart), after checking that each method's output gives its stored mIoU; compared on `final_eval` only. Fitted on molab, 19 Nov, for all 20 methods: every method's stored mIoU reproduced exactly, no predicted class changed; 6 of the 20 head fits reached their cap of 500 iterations (PLAN §7, §8, §16) |
 | final_eval (`scripts/final_eval.py`, `eval/accumulate.py`) | code written and tested on the laptop, 9 Dec: both experts' outputs for sequence 08 computed in the session, every method and its calibrated versions scored once and stored before anything is printed, then both rules of §6, the bootstrap, gap closed and the tables of RQ1, RQ3, RQ4 and RQ6 from the stored scores. **Scored once on molab, 8 Dec:** router 64.59% mIoU, stacking 54.44% (the primary rule holds, +10.15 points), plain average 65.64% (the second comparison does not hold, −1.05 points; almost all of it on the class truck); the router is the best of all methods at 30 m and more (49.17%). RQ5 and the neighbourhood ablation are deferred (PLAN §11, §16) |
 
-Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), class-wise and global learned weights (baselines 4 and 5) 59.6% and 61.4%, the AMVNet-style refinement (baseline 7) 62.1% and the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router's grid of 6 settings × 3 seeds gives 63.67% to 63.86% per setting (best: 63.86%, with a range over seeds of 0.07), slightly above the plain average and far above stacking. At Gate 2 (18 Nov) the router beats stacking by 8.79 points and the plain average, the best baseline, by 0.21 points; the second lead holds by the pre-registered rule but is within the spread of the block bootstrap. The router closes 25.8% of the gap between the voxel expert and the oracle, the plain average 23.9%. In the RQ2 ablations (18 Nov), removing the geometry inputs, the routing loss, the temperatures or the uncertainty inputs each lowers the router's mIoU by 0.22 to 0.71 points, to below the plain average; the balance loss never acted, and τ between 0.1 and 4 moves the mIoU only between 63.78% and 63.94%.
+**Results** (every number in PLAN §16; the report in [report/](report/README.md)). On `router_dev`: the voxel expert alone 61.2% mIoU, the range expert 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), baselines 4 and 5 59.6% and 61.4%, the AMVNet-style refinement 62.1%, the two stacking baselines 55.1% and 54.9%, the oracle 71.6%; the router 63.86% (range over seeds 0.07). **On `final_eval` (sequence 08, scored once on 8 Dec):** the router 64.59%, stacking 54.44%, the plain average 65.64%, the voxel expert 63.05%, the oracle 73.25%. The pre-registered claim holds on both splits (router − stacking +8.79 and +10.15 points). The router does not beat plain averaging: +0.21 points on `router_dev`, −1.05 on `final_eval`, and on both the bootstrap interval includes zero; on `final_eval` almost all of the difference is the class truck. The router is the best method at 30 m and more (49.17% on `final_eval`), and it adds 3.1 ms per scan to the experts.
 
 ## Data protocol
 
@@ -150,30 +150,48 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 | [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
 | [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config, transforms and training loop | `experts/pointcept.patch` (imports, split names); every other difference is in `experts/spunet.py` |
 | [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses, data loading and training loop; the neighbour search of its KNN post-processing is re-implemented for the soft KNN | `experts/cenet.patch` (validation off, resume, old names); every other difference is in `experts/cenet.py` |
-| [Calib3D](https://github.com/ldkong1205/Calib3D) | Apache-2.0 | DeptS calibration, re-implemented | not written yet |
+| [Calib3D](https://github.com/worldbench/Calib3D) | Apache-2.0 | DeptS calibration (`Depth_Aware_Scaling` in `calib_model.py`, commit `88b73ec`), re-implemented, no code copied | `router/calibration.py`: the same form, start values and entropy threshold; fitted by full-batch NLL like the other calibrators; its temperature kept at 0.05 or more (PLAN §16, 18 Nov) |
 | Lovász-Softmax loss (Berman, Triki and Blaschko, CVPR 2018, [arXiv:1705.08790](https://arxiv.org/abs/1705.08790)) | paper; no code copied | the loss definition | written from the paper in `router/losses.py` and tested against its set definition |
 
 Everything else (protocol, data pipeline, metrics, router, baselines) is our own code.
 
 ## How to reproduce
 
-What runs today:
+Everything except the laptop checks ran in molab notebooks: one NVIDIA RTX PRO 6000 (96 GB), sessions of at most 12 h, nothing kept on disk between sessions. The exact notebook cells are in [scripts/molab/README.md](scripts/molab/README.md), together with the list of every cell that was run. PLAN §16 records each run with its output; the saved notebooks are git-ignored. Long steps run as background jobs (`scripts/molab/job.py start|status|stop`) and carry on after a session ends.
 
-    pip install pyyaml pytest numpy          # on molab: python scripts/molab/install.py
-    python -m pytest                         # all tests: splits, configs, data format, metrics, molab scripts
-    python scripts/make_splits.py --check    # the frame lists match the protocol
-    python scripts/make_splits.py --check --root /path/to/dataset   # also check scans and labels on disk
+**Once.** Create a Hugging Face account and the three private repos named in [configs/storage.yaml](configs/storage.yaml). Store `HF_TOKEN`, `GITHUB_TOKEN` and `KITTI_VELODYNE_URL` as molab secrets; they are never in code. Get the data as in [Data access](#data-access).
 
-`/path/to/dataset` is the KITTI-layout folder that contains `sequences/`. Setting `SEMANTICKITTI_ROOT` to it also turns on the on-disk test.
+**Every session.** Install with `python scripts/molab/install.py` (exact versions in `requirements.lock`; never change torch's version or CUDA build), then restore what the step needs: `scripts/restore_data.py --roles <roles>` and `scripts/restore_dumps.py --experts spunet cenet [--roles <roles>]`.
 
-Day-1 data checks (they need `fsspec` and `aiohttp`, and the KITTI link from your own registration in the environment variable `KITTI_VELODYNE_URL` or in a git-ignored `.env` file):
+**Tests.** `python -m pytest`. The plain suite needs only numpy, pyyaml and pytest. The tests of the router side need torch and scipy and are skipped without them.
 
-    python scripts/check_zips.py --labels data_odometry_labels.zip    # layout and frame counts of both zips, read remotely
-    python scripts/class_counts.py --labels data_odometry_labels.zip  # points per class, sequence and role
+**The steps, in order.** Every script refuses when something it needs is missing or does not fit (other checkpoints, other temperatures, another recipe). It stores its result in the checkpoint repo, and when called again it reports the stored result instead of computing it again. Times are those measured on molab.
 
-The molab checks and the install procedure are in [scripts/molab/README.md](scripts/molab/README.md).
+| # | Step | Commands | Time |
+| --- | --- | --- | --- |
+| 1 | Data: sequences 00-10 into the private data repo | `scripts/pack_data.py` | 35 min |
+| 2 | Voxel expert (SpUNet) on expert_train | `scripts/train_spunet.py`, as a background job | 4.3 h |
+| 3 | Range expert (CENet) on expert_train | `scripts/train_cenet.py`, as a background job over three sessions | 23.5 h |
+| 4 | The experts' outputs for router_train and router_dev, stored | `scripts/dump_spunet.py --run spunet-v1 --roles router_train router_dev`, `scripts/dump_cenet.py --run cenet-v1 --roles router_train router_dev`, `scripts/check_dumps.py --experts spunet cenet --roles router_train router_dev`, `scripts/pack_dumps.py --expert spunet` and `--expert cenet` | about 15 min of outputs, plus uploads |
+| 5 | Each expert, both averages and the oracle on router_dev (Gate 1) | `scripts/eval_expert.py --expert spunet --role router_dev` (and cenet), `scripts/eval_fusion.py --role router_dev` | minutes |
+| 6 | Temperatures, the router's input statistics, baselines 4 and 5, the stored results of every method with fixed weights | `scripts/fit_temperatures.py`, `scripts/fit_feature_stats.py`, `scripts/fit_weights.py`, `scripts/eval_fusion.py --role router_dev --store`, and the same with `--temperatures results/router/temperatures.json --weights results/router/weights.json --store` | about 1 h |
+| 7 | Stacking, baselines 6 and 6b | `scripts/train_stacking.py --method stacking --seed S` and `--method stacking_residual --seed S`, S = 0, 1, 2 | about 10 min each |
+| 8 | The router grid, 18 runs | `scripts/router_grid.py`, as a background job; `--table` prints it | 4.8 h |
+| 9 | Baseline 7, AMVNet-style | `scripts/train_amvnet.py --seed S`, S = 0, 1, 2 | about 1 h |
+| 10 | Gate 2: the three choices, both rules, the bootstrap | `scripts/gate2.py` | minutes |
+| 11 | RQ2 ablations, 27 runs | `scripts/ablations.py`, as a background job; `--table` | 5.2 h |
+| 12 | Calibrators for the 20 methods | `scripts/fit_calibration.py`, as a background job; `--table` | about 2 h |
+| 13 | final_eval, once | `scripts/restore_data.py --roles final_eval`, `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval`, `scripts/final_eval.py`; `--table` prints the stored result again | 30 min |
 
-The remaining steps are added as they are built: pack the data, train the two experts, dump their outputs, fit temperatures, train baselines and router, evaluate.
+Steps 2 and 3 write `spunet-v1` and `cenet-v1` to the checkpoint repo; later steps fetch everything they need from there. `scripts/final_eval.py` refuses to score sequence 08 a second time, so a reproduction needs fresh repos.
+
+**Where the report's numbers come from.** The splits and the class distribution come from `scripts/make_splits.py` and `scripts/class_counts.py` (`data/class_counts.json`). The router_dev results come from `scripts/eval_fusion.py`, `scripts/router_grid.py --table` and `scripts/gate2.py`, the ablations from `scripts/ablations.py --table`, and the calibrators from `scripts/fit_calibration.py --table`. Every final_eval number, and both figures, come from `scripts/final_eval.py --table`.
+
+**Day-1 checks on the laptop** (they need `fsspec`, `aiohttp` and the KITTI link from your own registration, in `KITTI_VELODYNE_URL` or a git-ignored `.env`):
+
+    python scripts/make_splits.py --check                              # the frame lists match the protocol
+    python scripts/check_zips.py --labels data_odometry_labels.zip     # layout and frame counts of both zips, read remotely
+    python scripts/class_counts.py --labels data_odometry_labels.zip   # points per class, sequence and role
 
 ## Repository layout
 

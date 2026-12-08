@@ -9,7 +9,10 @@
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{xcolor}
+\usepackage[table]{xcolor}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.17}
 \usepackage{url}
 \usepackage[hidelinks]{hyperref}
 
@@ -277,7 +280,7 @@ $\tau=4$ & 63.94 & 0.05 & $+0.08$ & higher & 43.04 & 2.66 & 0.3990 \\
 \subsection{Where does routing help or hurt? (RQ3)}
 On router\_dev the router's mean weight on SpUNet is 0.499 overall and stays between 0.493 and 0.515 in every range bin; where only SpUNet is right it gives SpUNet the larger weight on 72.6\% of those points, where only CENet is right it gives CENet the larger weight on only 49.8\%.
 
-On final\_eval (Table~\ref{tab:bins}) the router loses to averaging within 20\,m ($-1.71$ and $-0.35$ points) and wins from 20\,m on ($+1.13$, $+2.46$, $+2.12$); at 30\,m and more it is the best of all methods. Per class, almost all of its deficit against averaging is one class: on truck it reaches 47.18\% IoU against 68.44\% for averaging (SpUNet 25.71\%, CENet 69.60\%), which alone costs 1.12 mIoU points; over the other 18 classes the two are level. Truck holds 0.107\% of the test sequence's labelled points, but mIoU weights it like road. Elsewhere the router gains on fence ($+3.08$), other-vehicle ($+2.24$) and car ($+1.98$) and loses on parking ($-5.20$) and terrain ($-3.33$). Its mean weight on SpUNet is 0.493 overall and falls to 0.458 at 40\,m and more; where only SpUNet is right it gives SpUNet the larger weight on 53.2\% of those points, against 72.6\% on router\_dev, so its point-wise routing transfers less well than its behaviour by range.
+On final\_eval (Table~\ref{tab:bins}, Fig.~\ref{fig:range}a) the router loses to averaging within 20\,m ($-1.71$ and $-0.35$ points) and wins from 20\,m on ($+1.13$, $+2.46$, $+2.12$); at 30\,m and more it is the best of all methods. Per class, almost all of its deficit against averaging is one class: on truck it reaches 47.18\% IoU against 68.44\% for averaging (SpUNet 25.71\%, CENet 69.60\%), which alone costs 1.12 mIoU points; over the other 18 classes the two are level. Truck holds 0.107\% of the test sequence's labelled points, but mIoU weights it like road. Elsewhere the router gains on fence ($+3.08$), other-vehicle ($+2.24$) and car ($+1.98$) and loses on parking ($-5.20$) and terrain ($-3.33$). Its mean weight on SpUNet is 0.493 overall and falls to 0.458 at 40\,m and more; where only SpUNet is right it gives SpUNet the larger weight on 53.2\% of those points, against 72.6\% on router\_dev, so its point-wise routing transfers less well than its behaviour by range. That behaviour is the same on both splits: the router loses to averaging within 10\,m and gains from 20\,m on, more the farther the points (Fig.~\ref{fig:range}b). Per class (Fig.~\ref{fig:weights}) it gives SpUNet more weight on bicycles and motorcycles beyond 10\,m (up to 0.707) and CENet more on cars, roads and vegetation, most of all far away (car: 0.405 at 40\,m and more); on trucks its weight swings between bins, from 0.642 within 10\,m to 0.360 at 10--20\,m.
 
 \begin{table}[t]
 \centering
@@ -295,6 +298,70 @@ Router & 64.84 & 65.04 & 60.75 & \textbf{51.59} & \textbf{43.21} & \textbf{49.17
 \bottomrule
 \end{tabular}
 \end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.5cm}, width=0.5\linewidth, height=5cm,
+  xtick={1,2,3,4,5}, xticklabels={0--10,10--20,20--30,30--40,40+}, xmin=0.7, xmax=5.3, xlabel={range (m)},
+  ymajorgrids, tick label style={font=\scriptsize}, label style={font=\scriptsize}, title style={font=\scriptsize}]
+\nextgroupplot[title={(a) mIoU per range bin, final\_eval}, ylabel={mIoU (\%)}, ymin=30, ymax=70,
+  legend style={font=\tiny, at={(0.03,0.03)}, anchor=south west}]
+\addplot+[mark=*, thick] coordinates {(1,64.84) (2,65.04) (3,60.75) (4,51.59) (5,43.21)};
+\addlegendentry{Router}
+\addplot+[mark=square*] coordinates {(1,66.55) (2,65.39) (3,59.62) (4,49.13) (5,41.09)};
+\addlegendentry{Mean of probabilities, $T=1$}
+\addplot+[mark=triangle*] coordinates {(1,63.26) (2,63.12) (3,60.77) (4,50.72) (5,41.28)};
+\addlegendentry{SpUNet}
+\addplot+[mark=diamond*] coordinates {(1,61.61) (2,60.53) (3,49.11) (4,40.29) (5,35.54)};
+\addlegendentry{CENet}
+\addplot+[mark=o, dashed] coordinates {(1,54.13) (2,54.08) (3,52.69) (4,44.19) (5,37.95)};
+\addlegendentry{Stacking}
+\nextgroupplot[title={(b) router $-$ mean of probabilities ($T=1$)}, ylabel={mIoU points}, ymin=-2.5, ymax=3,
+  legend style={font=\tiny, at={(0.03,0.97)}, anchor=north west}]
+\addplot[black, thin, forget plot] coordinates {(0.7,0) (5.3,0)};
+\addplot+[mark=*, thick] coordinates {(1,-1.71) (2,-0.35) (3,1.13) (4,2.46) (5,2.12)};
+\addlegendentry{final\_eval}
+\addplot+[mark=square*] coordinates {(1,-0.4) (2,0.3) (3,0.6) (4,1.4) (5,2)};
+\addlegendentry{router\_dev}
+\end{groupplot}
+\end{tikzpicture}
+\caption{(a) mIoU per range bin on final\_eval (means over seeds). (b) The router's difference from plain averaging per range bin, on both splits (router\_dev from values printed to 0.1). On both, the router loses within 10\,m and gains from 20\,m on.}\label{fig:range}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccccc}
+\toprule
+Class & 0--10\,m & 10--20\,m & 20--30\,m & 30--40\,m & 40+\,m \\
+\midrule
+car & \cellcolor{blue!0!white}0.501 & \cellcolor{orange!3!white}0.486 & \cellcolor{orange!7!white}0.471 & \cellcolor{orange!16!white}0.432 & \cellcolor{orange!23!white}0.405 \\
+bicycle & \cellcolor{blue!7!white}0.529 & \cellcolor{blue!20!white}0.585 & \cellcolor{blue!50!white}0.707 & \cellcolor{blue!48!white}0.699 & \cellcolor{blue!41!white}0.669 \\
+motorcycle & \cellcolor{blue!24!white}0.600 & \cellcolor{blue!8!white}0.532 & \cellcolor{blue!45!white}0.689 & \cellcolor{blue!47!white}0.694 & \cellcolor{blue!15!white}0.563 \\
+truck & \cellcolor{blue!34!white}0.642 & \cellcolor{orange!34!white}0.360 & \cellcolor{blue!6!white}0.526 & \cellcolor{blue!0!white}0.501 & \cellcolor{blue!27!white}0.613 \\
+other-vehicle & \cellcolor{blue!25!white}0.604 & \cellcolor{blue!7!white}0.529 & \cellcolor{blue!15!white}0.561 & \cellcolor{blue!14!white}0.557 & \cellcolor{blue!26!white}0.608 \\
+person & \cellcolor{blue!1!white}0.503 & \cellcolor{orange!4!white}0.482 & \cellcolor{blue!19!white}0.580 & \cellcolor{blue!34!white}0.643 & \cellcolor{blue!28!white}0.617 \\
+bicyclist & \cellcolor{blue!2!white}0.507 & \cellcolor{orange!13!white}0.445 & \cellcolor{orange!17!white}0.429 & \cellcolor{orange!27!white}0.386 & \cellcolor{orange!13!white}0.444 \\
+motorcyclist & \cellcolor{orange!6!white}0.475 & \cellcolor{blue!2!white}0.509 & \cellcolor{blue!50!white}0.707 & \cellcolor{blue!31!white}0.628 & \cellcolor{blue!25!white}0.604 \\
+road & \cellcolor{orange!4!white}0.485 & \cellcolor{orange!3!white}0.487 & \cellcolor{orange!3!white}0.489 & \cellcolor{orange!11!white}0.453 & \cellcolor{orange!24!white}0.399 \\
+parking & \cellcolor{orange!18!white}0.423 & \cellcolor{orange!11!white}0.456 & \cellcolor{blue!1!white}0.505 & \cellcolor{blue!7!white}0.531 & \cellcolor{blue!10!white}0.542 \\
+sidewalk & \cellcolor{orange!4!white}0.482 & \cellcolor{orange!3!white}0.488 & \cellcolor{blue!3!white}0.511 & \cellcolor{blue!4!white}0.516 & \cellcolor{blue!0!white}0.500 \\
+other-ground & \cellcolor{blue!19!white}0.578 & \cellcolor{blue!19!white}0.579 & \cellcolor{blue!19!white}0.578 & \cellcolor{blue!25!white}0.604 & \cellcolor{blue!36!white}0.649 \\
+building & \cellcolor{blue!4!white}0.516 & \cellcolor{blue!3!white}0.513 & \cellcolor{blue!1!white}0.506 & \cellcolor{blue!0!white}0.500 & \cellcolor{orange!2!white}0.491 \\
+fence & \cellcolor{blue!18!white}0.577 & \cellcolor{blue!3!white}0.512 & \cellcolor{blue!6!white}0.525 & \cellcolor{blue!11!white}0.547 & \cellcolor{blue!10!white}0.542 \\
+vegetation & \cellcolor{blue!1!white}0.504 & \cellcolor{orange!0!white}0.498 & \cellcolor{orange!3!white}0.487 & \cellcolor{orange!8!white}0.466 & \cellcolor{orange!14!white}0.441 \\
+trunk & \cellcolor{blue!3!white}0.513 & \cellcolor{orange!3!white}0.487 & \cellcolor{orange!3!white}0.489 & \cellcolor{orange!4!white}0.484 & \cellcolor{orange!5!white}0.480 \\
+terrain & \cellcolor{orange!10!white}0.459 & \cellcolor{orange!3!white}0.486 & \cellcolor{orange!1!white}0.497 & \cellcolor{orange!1!white}0.497 & \cellcolor{orange!1!white}0.495 \\
+pole & \cellcolor{orange!4!white}0.482 & \cellcolor{orange!10!white}0.460 & \cellcolor{orange!6!white}0.474 & \cellcolor{orange!8!white}0.466 & \cellcolor{orange!10!white}0.457 \\
+traffic-sign & \cellcolor{blue!19!white}0.578 & \cellcolor{orange!1!white}0.496 & \cellcolor{blue!7!white}0.531 & \cellcolor{blue!9!white}0.539 & \cellcolor{blue!2!white}0.508 \\
+\midrule
+all points & \cellcolor{orange!2!white}0.493 & \cellcolor{orange!1!white}0.496 & \cellcolor{orange!1!white}0.495 & \cellcolor{orange!5!white}0.479 & \cellcolor{orange!10!white}0.458 \\
+\bottomrule
+\end{tabular}
+\caption{The router's mean weight on SpUNet per class and range bin on final\_eval (means over seeds; the weight on CENet is one minus it). Blue: more weight on SpUNet; orange: more on CENet; the colour is full at 0.25 from an even split.}\label{fig:weights}
+\end{figure}
 
 \subsection{Is the fused output well calibrated? (RQ4)}
 The calibrators fitted on router\_dev show how each method's confidence is off: a global temperature above 1 means it was too sure. The experts and the averages at $T=1$ are too sure (fitted temperatures 1.75 to 2.11), as is stacking (1.46 to 1.50); the methods that already use the fitted $T_k$, the class-wise and global weights, and the router are slightly too unsure (0.89 to 0.97), and the AMVNet-style head is about right (1.02 to 1.03). DeptS's temperature falls with distance for every method; fitted on points up to 50\,m, it sharpens many methods strongly at 80\,m. On final\_eval (Table~\ref{tab:calibration}) the calibrators help where a method is off in the same direction on both sequences and hurt where it is not: the router's ECE falls from 3.46\% to 1.47\% with the global temperature, while averaging at $T=1$, already well calibrated on sequence 08 (2.48\%), gets worse with every calibrator, and stacking (0.95\%) much worse. Over all points the global temperature is as good as or better than DeptS and the calibration head for every method. Per range bin the picture differs: the router's ECE grows with distance to 14.92\% at 40\,m and more, the global temperature leaves most of it (10.99\%), and DeptS (2.97\%) and the head (3.14\%), which see the range, remove most of it. The lowest NLL is that of averaging at $T_k$ after the global temperature (0.2670), then the router after it (0.2687).

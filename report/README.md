@@ -12,7 +12,7 @@ There is no LaTeX installation in this repository's environment. Compile on Over
 
 ## What is not filled in yet
 
-- `\FE{...}` (red) marks every value of the single evaluation on final_eval (sequence 08). They are filled in from `scripts/final_eval.py --table` once the job has stored its scores; none is guessed.
+- The values of the single evaluation on final_eval (sequence 08) are filled in (9 Dec) from `scripts/final_eval.py --table` (`scripts/molab/result/23_final_eval.ipynb`); `\FE{...}` (red) would mark one that is still missing, and none is left.
 - `\TODO{...}` (blue) marks the authors' decisions: names, institution, repository link, and the AI-use statement, which depends on the instructor's policy (PLAN §2, §16).
 - Figures (the router's weight per range and class, reliability diagrams) are made from the stored final_eval scores.
 

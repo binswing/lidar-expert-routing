@@ -77,44 +77,49 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the calibrators of baseline 8 and the calibration head, fitted on router_dev for the
-# 20 methods as one background job (PLAN §7, §8, §16). The cell returns after about 4 minutes in a new session (tests
-# and restores). How long the job takes is not measured yet: probably 1 to 2 hours. Then cells 5 and 6.
-# Whenever cell 5 says "not running" before the job has ended with exit code 0, run this cell again: it carries on.
+# cell 4: the current task. Now: the single evaluation on final_eval (sequence 08) of every method, as one background
+# job (PLAN §4 rule 6, §16). The cell returns after about 5 minutes in a new session (tests and the restore); the job
+# starts only if both pass. The job computes both experts' outputs for final_eval (about 20 minutes), then scores every
+# method once and stores the scores; not measured, probably about 1 hour in all. Then cells 5 and 6.
+# If cell 5 says "not running" before the job has ended with exit code 0, run this cell again: the experts' outputs
+# already on disk are kept, and the scores are never stored twice.
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_calibration.py", cwd=REPO)
-sh(f"{PY} scripts/restore_data.py --roles router_dev", cwd=REPO)
-sh(f"{PY} scripts/restore_dumps.py --experts spunet cenet --roles router_dev", cwd=REPO)
-sh(f"{PY} scripts/molab/job.py start --name calibration --dir {PERSIST}/jobs -- {PY} scripts/fit_calibration.py", cwd=REPO)
+STEPS = " && ".join([
+    f"{PY} scripts/dump_spunet.py --run spunet-v1 --roles final_eval",
+    f"{PY} scripts/dump_cenet.py --run cenet-v1 --roles final_eval",
+    f"{PY} scripts/final_eval.py"])
+sh(f"{PY} -m pytest -q tests/test_final_eval.py tests/test_calibration.py"
+   f" && {PY} scripts/restore_data.py --roles final_eval"
+   f" && {PY} scripts/molab/job.py start --name final_eval --dir {PERSIST}/jobs -- bash -c {shlex.quote(STEPS)}", cwd=REPO)
 ```
 
 ```python
 # cell 5: look at the background job. Run it whenever you want to see how far it is.
 INSTALLED
-sh(f"{PY} scripts/molab/job.py status --name calibration --dir {PERSIST}/jobs --lines 6", cwd=REPO)
-sh(f"grep -h -e '^=== ' -e '  mIoU ' -e 'fitted (in-sample)' -e 'STOP' {PERSIST}/jobs/calibration.log | tail -40", cwd=REPO)
+sh(f"{PY} scripts/molab/job.py status --name final_eval --dir {PERSIST}/jobs --lines 6", cwd=REPO)
+sh(f"grep -h -e '^=== ' -e 'frames, ' -e 'scans, ' -e '^written ' -e 'scored in' -e 'STOP' {PERSIST}/jobs/final_eval.log | tail -40", cwd=REPO)
 ```
 
 ```python
-# cell 6: once cell 5 shows "ended ..., exit code 0": the tables of all the fits, from the stored files.
-# Fits nothing. Then download the notebook as: 22_calibration.ipynb
+# cell 6: once cell 5 shows "ended ..., exit code 0": the result again, from the stored scores. Scores nothing.
+# Then download the notebook as: 23_final_eval.ipynb
 INSTALLED
-sh(f"{PY} scripts/fit_calibration.py --table", cwd=REPO)
+sh(f"{PY} scripts/final_eval.py --table", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
 
-- Cell 4 runs the tests of the new code, restores the scans of `router_dev` and both experts' outputs for it (`router_train` is not needed), and starts one background job, `scripts/fit_calibration.py`. The job:
-  - reads the router configuration fixed at Gate 2 from `router/gate2.json` (lambda_route 1, tau 1);
-  - for each of the 20 methods (both experts; baselines 2 and 3 at T = 1 and at T_k; baselines 4 and 5; three seeds each of baselines 6, 6b and 7 and of the router) computes the method's output for every labelled point of `router_dev` and checks that its mIoU is the stored one;
-  - fits the three calibrators on those points (a global temperature, DeptS, the calibration head), checks that none changes a point's most likely class, and stores the fit as `router/calibration/<method>.json` in the checkpoint repo;
-  - prints the tables at the end. They show what each fit did on the points it was fitted on; the methods are compared before and after calibration on `final_eval` only.
-- If molab ends the session, run cell 4 again: the stored methods are not fitted again, so at most the method in progress is lost.
-- Cell 5 shows how far the job is. Cell 6 prints the tables from the stored fits once the job has ended; it also works before, for the methods stored so far.
+- Cell 4 runs the tests of the new code, restores the scans and labels of `final_eval` (sequence 08), and, only if both succeed, starts one background job. The job:
+  - computes both experts' outputs for the 4,071 scans of `final_eval` (`scripts/dump_spunet.py`, `scripts/dump_cenet.py`); they stay on this session's disk and are never stored (PLAN §5.3);
+  - runs `scripts/final_eval.py`: one pass over the scans scores the 20 methods and their calibrated versions, the oracle and the router's weights; then it times the methods (RQ6). Until the scores are stored in the checkpoint repo (`final_eval/`), it prints only progress;
+  - then prints the result: both rules of §6 with the methods of Gate 2, the bootstrap, gap closed, and the tables of RQ1, RQ3, RQ4 and RQ6.
+- `final_eval` is scored once: if the scores are stored, the script refuses to score again. If molab ends the session before they are stored, run cell 4 again; nothing was stored or shown, so nothing is scored twice.
+- Cell 5 shows how far the job is. Cell 6 prints the result again from the stored scores.
 - If something prints `STOP`, send the output as it is.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
+- cells 4 to 6 of 19 Nov, the calibrators: `pytest tests/test_calibration.py`, `scripts/restore_data.py --roles router_dev`, `scripts/restore_dumps.py --experts spunet cenet --roles router_dev`, then one background job `scripts/molab/job.py start --name calibration --dir {PERSIST}/jobs -- {PY} scripts/fit_calibration.py` (20 methods in about 2 h), `job.py status --name calibration` and `scripts/fit_calibration.py --table`.
 - cells 4 to 6 of 18 Nov, the RQ2 ablations: the ablation, router, feature and grid tests, the two restores, then one background job `scripts/molab/job.py start --name ablations --dir {PERSIST}/jobs -- {PY} scripts/ablations.py` (27 runs in 313.5 min), `job.py status --name ablations` and `scripts/ablations.py --table`.
 - cell 4 of 18 Nov, Gate 2: `pytest tests/test_gate2.py tests/test_metrics.py tests/test_router_grid.py`, then `scripts/gate2.py` (no restore, no job; the primary rule holds, stored as `router/gate2.json`).
 - cells 4 to 6 of 18 Nov, baseline 7 and the re-fit of baseline 4: the tests, the two restores, then one background job `scripts/molab/job.py start --name baseline7 --dir {PERSIST}/jobs -- bash -c ...` with `scripts/fit_weights.py`, `scripts/eval_fusion.py --role router_dev --temperatures results/router/temperatures.json --weights results/router/weights.json --store --force`, `scripts/train_amvnet.py --seed 0`, `--seed 1`, `--seed 2` (each `--max-minutes 60`) and `scripts/router_grid.py --table` (55.8 min; baseline 7 mean 62.14% mIoU on `router_dev`, baseline 4 59.62%).
@@ -191,6 +196,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `20_gate2.ipynb` | the Gate 2 summary on `router_dev`: the three choices, both rules (both hold), the block bootstrap and gap closed, 18 Nov |
 | `21_ablations.ipynb` | the RQ2 ablations: 27 runs around the router of Gate 2 as a background job, and their tables (four of the removals lower by the rule; no balance loss changes nothing; τ 0.1 to 4 gives 63.78% to 63.94%), 313.5 min, 18 Nov |
 | `22_calibration.ipynb` | the calibrators of baseline 8 and the calibration head, fitted on `router_dev` for the 20 methods as a background job (fitted on 19 Nov, about 2 h; this notebook is of a later session that found all 20 stored), and their tables |
+| `23_final_eval.ipynb` | the single evaluation on `final_eval`: both experts' outputs for sequence 08, every method scored once and stored, and the result (next, cells 4 to 6) |
 
 `scripts/molab/result/` is git-ignored.
 

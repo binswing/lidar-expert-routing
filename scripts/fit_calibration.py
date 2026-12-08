@@ -80,18 +80,21 @@ class Setup:
     weights_sha256: str
 
 
-def prepare(args: argparse.Namespace) -> Setup | None:
-    """The frames and the fitted files, checked. Prints the reason and returns None on a refusal."""
-    frames = dumps.sample_frames(DEV_ROLE, args.frames_per_role)
+def prepare(args: argparse.Namespace, role: str = DEV_ROLE) -> Setup | None:
+    """The frames of `role` and the fitted files, checked. Prints the reason and returns None on a refusal.
+
+    The fitted files must belong to the expert checkpoints whose outputs are on disk (router/files.py).
+    """
+    frames = dumps.sample_frames(role, getattr(args, "frames_per_role", None))
     splits.check_not_expert(frames)
-    sample = len(frames) < len(splits.frames(DEV_ROLE))
+    sample = len(frames) < len(splits.frames(role))
     needed = [(expert, extra) for expert in dumps.EXPERTS for extra in (None, *dumps.EXTRAS[expert])]
     missing = [f for f in frames if not all(
         dumps.frame_path(args.dumps, expert, *splits.parse_frame_id(f), extra=extra).exists() for expert, extra in needed)]
     if missing:
-        print(f"STOP: {len(missing)} of {len(frames)} frames of {DEV_ROLE} lack an expert output under {args.dumps}, "
+        print(f"STOP: {len(missing)} of {len(frames)} frames of {role} lack an expert output under {args.dumps}, "
               f"e.g. {missing[0]}. Get them first (scripts/restore_dumps.py --experts {' '.join(dumps.EXPERTS)} "
-              f"--roles {DEV_ROLE}).")
+              f"--roles {role}).")
         return None
     sources = files.expert_sources(args.dumps)
     paths = {"temperatures": _fusion_run.fitted_file(args.temperatures, files.TEMPERATURES),

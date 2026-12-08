@@ -30,6 +30,7 @@ The full plan, including every fixed decision, is [docs/PLAN.md](docs/PLAN.md). 
 | Gate 2 summary (`scripts/gate2.py`) | run on molab, 18 Nov: **the primary rule holds**, router − stacking +8.79 points (95% interval +3.50 to +10.74); the second comparison holds by its rule, router − plain average +0.21 points against a seed range of 0.07, but its 95% interval (−0.49 to +1.09) includes zero; stored as `router/gate2.json` (PLAN §6, §16) |
 | RQ2 ablations (`scripts/ablations.py`) | run on molab, 18 Nov: 27 runs with seeds 0, 1, 2, each changing one thing in the router of Gate 2 (63.86%): without the geometry inputs 63.15%, no routing loss 63.54%, T = 1 63.55%, without the uncertainty inputs 63.63% (each lower by the rule, and each below the plain average, 63.65%); no balance loss gives the same mIoU in every seed; τ from 0.1 to 4 gives 63.78% to 63.94%. Per-point vs neighbourhood is not run yet (PLAN §10, §16) |
 | Calibration: baseline 8 (global temperature, DeptS) and the calibration head (`router/calibration.py`, `router/methods.py`, `scripts/fit_calibration.py`) | code written and tested on the laptop, 18 Nov: each fitted by NLL on `router_dev` for the 20 methods (each seed apart), after checking that each method's output gives its stored mIoU; compared on `final_eval` only. Fitted on molab, 19 Nov, for all 20 methods: every method's stored mIoU reproduced exactly, no predicted class changed; 6 of the 20 head fits reached their cap of 500 iterations (PLAN §7, §8, §16) |
+| final_eval (`scripts/final_eval.py`, `eval/accumulate.py`) | code written and tested on the laptop, 9 Dec: both experts' outputs for sequence 08 computed in the session, every method and its calibrated versions scored once and stored before anything is printed, then both rules of §6, the bootstrap, gap closed and the tables of RQ1, RQ3, RQ4 and RQ6 from the stored scores. Not yet run on molab. RQ5 and the neighbourhood ablation are deferred (PLAN §11, §16) |
 
 Results so far, all on `router_dev` (numbers in PLAN §16): the voxel expert alone 61.2% mIoU, the range expert alone 54.6%, their plain average 63.6% (63.3% with the fitted temperatures), class-wise and global learned weights (baselines 4 and 5) 59.6% and 61.4%, the AMVNet-style refinement (baseline 7) 62.1% and the two stacking baselines 55.1% and 54.9% (means of three seeds), and the oracle ceiling 71.6%. The router's grid of 6 settings × 3 seeds gives 63.67% to 63.86% per setting (best: 63.86%, with a range over seeds of 0.07), slightly above the plain average and far above stacking. At Gate 2 (18 Nov) the router beats stacking by 8.79 points and the plain average, the best baseline, by 0.21 points; the second lead holds by the pre-registered rule but is within the spread of the block bootstrap. The router closes 25.8% of the gap between the voxel expert and the oracle, the plain average 23.9%. In the RQ2 ablations (18 Nov), removing the geometry inputs, the routing loss, the temperatures or the uncertainty inputs each lowers the router's mIoU by 0.22 to 0.71 points, to below the plain average; the balance loss never acted, and τ between 0.1 and 4 moves the mIoU only between 63.78% and 63.94%.
 
@@ -194,7 +195,8 @@ The remaining steps are added as they are built: pack the data, train the two ex
                                         fit_weights.py (baselines 4 and 5), train_amvnet.py (baseline 7),
                                         gate2.py (Gate 2 from the stored files),
                                         ablations.py (the RQ2 ablations of the router as one job, and their tables),
-                                        fit_calibration.py (baseline 8 and the calibration head for every method)
+                                        fit_calibration.py (baseline 8 and the calibration head for every method),
+                                        final_eval.py (the single evaluation on final_eval, and its result)
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);
@@ -203,6 +205,6 @@ The remaining steps are added as they are built: pack the data, train the two ex
                                         runs.py (the runs of the grid; mean and range over seeds),
                                         weights.py (the fit of baselines 4 and 5), neighbours.py (baseline 7),
                                         methods.py (every method's output for one scan), calibration.py (baseline 8, the head)
-    eval/                               metrics
+    eval/                               metrics; accumulate.py (their sums on the GPU, for many methods at once)
     tests/                              split, config, metric and dump tests
     results/                            git-ignored; every reported number is produced here by a script

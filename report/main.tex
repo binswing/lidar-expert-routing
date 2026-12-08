@@ -1,0 +1,308 @@
+% CO3133 Deep Learning and Applications -- project report (LNCS format).
+% Compile on Overleaf with the Springer LNCS template (llncs.cls, splncs04.bst); see report/README.md.
+% Every number comes from a script of this repository; docs/PLAN.md section 16 records each one.
+% \FE{...} marks a value of the single evaluation on final_eval (sequence 08) that is not filled in yet;
+% \TODO{...} marks a decision for the authors. Neither may remain in the submitted version.
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\FE}[1]{\textcolor{red}{\textbf{[FE: #1]}}}
+\newcommand{\TODO}[1]{\textcolor{blue}{\textbf{[TODO: #1]}}}
+\newcommand{\lr}{\lambda_r}
+\newcommand{\lb}{\lambda_b}
+
+\begin{document}
+
+\title{Learning Where to Trust Each Expert:\\Per-Point Routing of Frozen Voxel and Range-Image Networks for LiDAR Semantic Segmentation}
+\titlerunning{Per-Point Routing of Frozen LiDAR Experts}
+\author{\TODO{author names}}
+\authorrunning{\TODO{authors}}
+\institute{\TODO{institution, course CO3133 Deep Learning and Applications (HK252)}}
+
+\maketitle
+
+\begin{abstract}
+Voxel-based and range-image networks for LiDAR semantic segmentation make different mistakes, and an oracle that picks, for every point, the better of the two would gain about ten mIoU points over the better network. We ask whether a small learned router can capture part of that gap. Two experts, a sparse voxel U-Net (SpUNet) and a range-image network (CENet), are trained from scratch on SemanticKITTI and then frozen. A 5k-parameter router reads 13 per-point inputs (each expert's confidence, their disagreement, the point's range, elevation, intensity and local density) and outputs one weight per expert; the prediction is the weighted mixture of the experts' temperature-scaled distributions. It is trained on sequences the experts never saw, with a segmentation loss, a routing loss towards the expert that gave the true class more probability, and a per-range-bin balance term. Under a protocol fixed before any result (whole-sequence splits, all choices on a development sequence, one evaluation on sequence~08), the router reaches 63.86\% mIoU on the development split against 55.06\% for a stacking network with the same inputs, so the pre-registered claim holds there, and closes 25.8\% of the gap to the oracle. Its lead over plain averaging of the two experts (63.65\%) is only 0.21 points, and its 95\% block-bootstrap interval ($-0.49$ to $+1.09$) includes zero. On sequence~08 the router reaches \FE{mIoU} against \FE{stacking} and \FE{averaging}. We also report ablations, three post-hoc calibrators, and the cost of each method.
+\keywords{LiDAR semantic segmentation \and late fusion \and mixture of experts \and calibration \and SemanticKITTI}
+\end{abstract}
+
+%=====================================================================================================
+\section{Introduction}
+
+Semantic segmentation of LiDAR scans assigns a class to every measured point. Two families of networks dominate: voxel networks, which quantise the scan into a sparse 3D grid and apply sparse convolutions~\cite{graham2018submanifold,choy2019minkowski}, and range-image networks, which unroll the scan into a 2D image with one pixel per laser direction and apply ordinary 2D convolutions~\cite{milioto2019rangenet,cheng2022cenet}. The two views lose different information: a voxel network sees exact 3D neighbourhoods but becomes sparse far from the sensor, while a range image keeps the sensor's own dense layout but merges points that fall into one pixel. Their errors should therefore differ from point to point, and fusing them should help.
+
+Most fusion methods combine the views inside one network that is trained jointly~\cite{xu2021rpvnet}, or combine the outputs of separately trained networks with fixed rules or a learned refinement~\cite{liong2020amvnet}. A learned gate over per-point predictions is not automatically better than averaging them: in LiMoE~\cite{xu2025limoe}, with 1\% of SemanticKITTI's labels, the learned gate scored 47.96 mIoU, exactly as much as averaging. Whether learned routing pays off, and by how much compared with plain averaging, is the question of this paper.
+
+We train a voxel expert (SpUNet~\cite{pointcept2023}) and a range-image expert (CENet~\cite{cheng2022cenet}) from scratch, freeze both, and learn a small router that decides, for every point, how much to trust each. On the development split the oracle that picks the better expert per point is 10.4 mIoU points above the better expert alone, and plain averaging already gains 2.5 points; the router is meant to gain more by knowing where each expert fails.
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item A routing objective for soft late fusion of frozen heterogeneous LiDAR experts: a segmentation loss on the fused prediction, a KL term towards per-point targets that favour the expert that gave the true class more probability, and a balance term per range bin, with a router conditioned on the experts' uncertainty, their disagreement and the point's geometry (Sect.~\ref{sec:method}).
+\item A leakage-controlled protocol for such fusion: experts and router are trained on disjoint sequences, every choice is made on a development sequence, the claim and its decision rule were registered before any result, and the test sequence is evaluated once (Sect.~\ref{sec:setup}).
+\item An evaluation that reports, besides mIoU against eight families of baselines, the share of the oracle gap that each method closes, ablations of every part of the router, three post-hoc calibrators, and the cost (Sect.~\ref{sec:results}). The router beats a stacking network with the same inputs by a wide margin, but its lead over plain averaging is small and not clear of scan-to-scan variation; we report both.
+\end{itemize}
+
+%=====================================================================================================
+\section{Related Work}
+
+\paragraph{Multi-view LiDAR segmentation.} RPVNet~\cite{xu2021rpvnet} fuses range, point and voxel features with learned gates inside one network trained end to end. AMVNet~\cite{liong2020amvnet} is closer to our setting: it trains a range-view and a bird's-eye-view network independently, keeps their geometric mean where they agree, and sends the points where they disagree (cosine similarity below 0.85, about 10\% of the points) to a small point head that sees both predictions, the point's position and intensity, and its 15 nearest neighbours. On SemanticKITTI validation its two networks scored 59.6 and 58.9 mIoU, their geometric mean 62.6 and AMVNet 65.2. AMVNet reports neither calibration nor an oracle analysis; we re-implement a simplified version as a baseline. LiMoE~\cite{xu2025limoe} gates the logits of range, voxel and point backbones per point within a pre-training method; its backbones are fine-tuned, its gate has no routing or balance loss and does not read the range, and on SemanticKITTI it is reported only with 1\% of the labels.
+
+\paragraph{Mixtures of experts and stacking.} A mixture of experts~\cite{jacobs1991moe} learns a gate that weights expert predictions per input; sparse mixtures inside one network~\cite{shazeer2017moe}, including for 3D segmentation across datasets~\cite{chen2025pointmoe}, route features rather than predictions. Stacking~\cite{wolpert1992stacking} trains a second-level model on the base models' outputs; our main control is a stacking network that reads everything our router reads, so that a gain of the router cannot come from its inputs. Averaging independently trained networks is a strong baseline in its own right~\cite{lakshminarayanan2017ensembles}.
+
+\paragraph{Calibration.} Temperature scaling~\cite{guo2017calibration} fits one temperature on held-out data. Calib3D~\cite{kong2024calib3d} studies the calibration of 3D scene understanding models and proposes depth-aware scaling (DeptS), whose temperature depends on the point's distance and the prediction's entropy. We use both as post-hoc calibrators for every method, next to a small calibration head of our own.
+
+\paragraph{Positioning.} We do not claim the first mixture of experts for LiDAR nor the first late fusion. What is new here is the explicit routing objective for soft late fusion of frozen heterogeneous experts, conditioned on range and density, trained on sequences the experts never saw, and evaluated against the oracle gap and for calibration.
+
+%=====================================================================================================
+\section{Method}\label{sec:method}
+
+\subsection{Experts}
+\paragraph{Voxel expert.} SpUNet-v1m1 from Pointcept~\cite{pointcept2023}, a sparse 3D convolutional U-Net on 5\,cm voxels with xyz and intensity as input, trained with the upstream recipe: batch 12, 50 epochs, AdamW (learning rate 0.002, weight decay 0.005), one-cycle schedule, mixed precision, class-weighted cross-entropy with weights $-\ln f_c$ refitted on our expert training split. Upstream clamps every coordinate into $\pm35.2$\,m horizontally and $[-4, 2]$\,m vertically, which would blind the expert beyond about 35\,m; we widen the box so that no point is clamped and assert this on the data.
+
+\paragraph{Range-image expert.} CENet~\cite{cheng2022cenet}, a ResNet-34-style network on the $64\times W$ range image, trained with its three-stage curriculum ($W$ = 512, 1024, 2048 for 100, 30 and 30 epochs; SGD, cosine schedule) with weighted cross-entropy, Lovász-Softmax~\cite{berman2018lovasz} and boundary losses. Upstream outputs only labels, after a k-nearest-neighbour vote; we replace the vote by a soft version that averages the softmax of the $k=7$ nearest pixels, so that every point gets its own distribution, and add a per-point flag \texttt{lost\_pixel} that marks points whose pixel is occupied by a closer point.
+
+Both experts are trained without any validation or test pass, keep their last epoch, and run once per scan without test-time augmentation. Their per-point log-probabilities are stored in float16, one row per point in the scan's original order.
+
+\subsection{Router}
+For point $i$ and expert $k\in\{1,2\}$ with stored log-probabilities $\ell_{ik}$, let $q_{ik}=\mathrm{softmax}(\ell_{ik}/T_k)$, where the temperature $T_k$ is fitted per expert by NLL on the router's training split and then fixed ($T_\text{SpUNet}=2.2083$, $T_\text{CENet}=1.9372$: both experts were too sure of themselves). The router predicts
+\begin{equation}
+p_i = \sum_k w_{ik}\, q_{ik}, \qquad w_i = \mathrm{softmax}\big(g(s_i)\big),
+\end{equation}
+a weighted average of the experts' distributions with one weight per expert. The router $g$ is an MLP $13\to64\to64\to2$ with ReLU (5,186 parameters) whose last layer starts at zero, so that before training $w_i=(\tfrac12,\tfrac12)$ and the router equals the mean of the tempered probabilities. Its 13 inputs $s_i$, each standardised with statistics of the router's training split, are: per expert the largest probability, the entropy and the margin between the two most likely classes; the pair's disagreement (whether the most likely classes differ) and Jensen--Shannon divergence; the point's range $r$, elevation angle, intensity and local density $\ln(1+n)$, with $n$ the number of points in its 0.5\,m voxel; and \texttt{lost\_pixel}.
+
+\paragraph{Loss.} Per scan, over its labelled points,
+\begin{equation}
+\mathcal{L} = \mathcal{L}_\text{seg} + \lr\,\mathcal{L}_\text{route} + \lb\,\mathcal{L}_\text{bal}.
+\end{equation}
+$\mathcal{L}_\text{seg}$ is the class-weighted cross-entropy on $\ln p_i$ (weights $-\ln f_c$ from the router's training split) plus Lovász-Softmax on $p_i$. The routing term $\mathcal{L}_\text{route}=\mathrm{KL}(\tilde q_i\,\|\,w_i)$ pulls the weights towards detached targets $\tilde q_{ik}\propto q_{ik}(y_i)^{1/\tau}$, which favour the expert that gave the true class $y_i$ more probability and are near uniform when the experts tie; $\tau$ sets how sharp they are. The balance term $\mathcal{L}_\text{bal}=\sum_b \max\!\big(0, h - H(\bar w_b)\big)$, with $\bar w_b$ the mean weight vector over the points of range bin $b$ and $h=\tfrac12\ln 2$, stops the router from collapsing onto one expert within a distance band; with two experts it acts only when one expert's mean weight in a band falls below 11\%.
+
+\paragraph{Training.} AdamW (learning rate $10^{-3}$, weight decay $10^{-4}$), cosine schedule, 20 epochs over the router's training split, 4 scans per step, the last model kept, seeds 0, 1, 2; $\lb=0.1$. A grid $\lr\in\{0.1,0.5,1\}\times\tau\in\{0.25,1\}$ is run on the development split and the configuration with the highest mean mIoU over the seeds is fixed (Sect.~\ref{sec:dev}).
+
+\subsection{Baselines}\label{sec:baselines}
+All baselines use the same frozen experts and splits; learned ones train on the router's training split with three seeds.
+\begin{enumerate}
+\item Each expert alone.
+\item The mean of the experts' probabilities.
+\item The mean of their log-probabilities (a renormalised geometric mean).
+\item Class-wise static weights: $p(c)\propto\sum_k a_{kc}\,q_k(c)$, with a softmax over experts per class, fitted by NLL.
+\item One global weight per expert, fitted by NLL.
+\item Stacking, the key control: an MLP $51\to128\to128\to19$ (25,619 parameters) that reads both experts' 38 log-probabilities and all 13 router inputs and outputs the class scores itself, trained with $\mathcal{L}_\text{seg}$ and the router's optimiser, epochs and seeds. It has more capacity than the router, so a router win cannot come from size. Variant 6b adds the network's output to the mean of the experts' log-probabilities and starts from it.
+\item AMVNet-style refinement~\cite{liong2020amvnet}, simplified: where the experts' distributions have cosine similarity of at least 0.85, their renormalised geometric mean; elsewhere a point head (8,881 parameters) that reads both distributions, the point's xyz and intensity, and both experts' distributions and the offsets of its 15 nearest neighbours through a shared MLP and max-pooling.
+\item Post-hoc calibrators (Sect.~\ref{sec:calibration}), applied to every method.
+\end{enumerate}
+Baselines 2 and 3 are reported both with the stored outputs ($T=1$) and with the fitted temperatures; 4 and 5 use the temperatures.
+
+\subsection{Post-hoc calibration}\label{sec:calibration}
+A calibrator divides a method's log-probabilities by a positive temperature and renormalises, $p^\text{cal}\propto p^{1/T}$, which never changes the most likely class and so never changes mIoU. We compare three, each fitted on the development split for every method and seed: (i) one global temperature~\cite{guo2017calibration}; (ii) DeptS~\cite{kong2024calib3d}, $T=T_j(k\,r+b)$ with $T_1$ for points whose entropy is below 0.3 and $T_2$ elsewhere, re-implemented from the authors' code with their form, start values and threshold (we keep $T\ge0.05$, which the original does not); (iii) our calibration head, $T(r,n)=\mathrm{softplus}(\mathrm{MLP}_{2\to16\to1}(r,\ln(1+n)))+0.05$, which starts at $T=1$. All three are fitted the same way, by the full-batch NLL of every labelled point, so that they differ only in their form.
+
+%=====================================================================================================
+\section{Experimental Setup}\label{sec:setup}
+
+\subsection{Data}\label{sec:data}
+\paragraph{Source and licence.} SemanticKITTI~\cite{behley2019semantickitti} provides a semantic label for every point of the KITTI odometry LiDAR scans~\cite{geiger2012kitti}, recorded with a 64-beam Velodyne HDL-64E in and around Karlsruhe, Germany. The labels are released under CC BY-NC-SA. Sequences 00--10 are labelled; 11--21 form the hidden test set and are never used.
+
+\paragraph{Labels and counts.} Each point's raw label is mapped by the official table to one of 19 classes or \emph{unlabeled}, which is ignored. Table~\ref{tab:splits} gives the splits and Table~\ref{tab:classes} the class distribution of each role, computed from the label files. The distribution is highly skewed: road, vegetation, sidewalk, building and terrain hold most points, while bicyclist, motorcyclist, bicycle, person and motorcycle each hold under 0.1\% in every role.
+
+\paragraph{Duplicates and bias.} Consecutive scans of a drive overlap almost entirely, so every split takes whole sequences and near-duplicate scans never cross splits. Some drives may pass the same streets, so spatial overlap between sequences cannot be ruled out; this is the standard SemanticKITTI caveat. All scans come from one region, one sensor and daylight, so the results say nothing about other sensors, weather or regions.
+
+\begin{table}[t]
+\centering
+\caption{Splits. Roles are whole sequences; points and labelled points from the label files.}\label{tab:splits}
+\begin{tabular}{llrrrl}
+\toprule
+Role & Sequences & Scans & Points & Labelled & Used for \\
+\midrule
+expert\_train & 00--05, 07 & 15,237 & 1,865,793,121 & 97.2\% & training the experts \\
+router\_train & 09, 10 & 2,792 & 349,113,723 & 96.6\% & router, learned baselines, $T_k$ \\
+router\_dev & 06 & 1,101 & 134,652,688 & 92.3\% & every choice, both gates, calibrators \\
+final\_eval & 08 & 4,071 & 499,079,562 & 95.5\% & one evaluation of every method \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Class distribution: share of each role's labelled points (\%).}\label{tab:classes}
+\scriptsize
+\begin{tabular}{lrrrr|lrrrr}
+\toprule
+Class & exp.\_train & r.\_train & r.\_dev & final & Class & exp.\_train & r.\_train & r.\_dev & final \\
+\midrule
+car & 4.622 & 2.949 & 4.520 & 6.472 & parking & 1.646 & 1.113 & 0.773 & 1.248 \\
+bicycle & 0.018 & 0.002 & 0.053 & 0.052 & sidewalk & 15.139 & 14.357 & 12.128 & 12.644 \\
+motorcycle & 0.043 & 0.031 & 0.041 & 0.073 & other-ground & 0.255 & 0.230 & 3.037 & 0.096 \\
+truck & 0.127 & 0.203 & 1.291 & 0.107 & building & 13.947 & 12.888 & 12.287 & 11.930 \\
+other-vehicle & 0.173 & 0.192 & 1.343 & 0.466 & fence & 7.762 & 7.953 & 1.883 & 2.652 \\
+person & 0.029 & 0.073 & 0.030 & 0.100 & vegetation & 28.100 & 31.069 & 10.092 & 30.610 \\
+bicyclist & 0.014 & 0.000 & 0.029 & 0.064 & trunk & 0.651 & 0.520 & 0.503 & 1.154 \\
+motorcyclist & 0.005 & 0.000 & 0.000 & 0.005 & terrain & 6.584 & 8.599 & 28.283 & 13.447 \\
+road & 20.565 & 19.472 & 22.746 & 18.450 & pole & 0.271 & 0.277 & 0.696 & 0.350 \\
+ & & & & & traffic-sign & 0.048 & 0.072 & 0.265 & 0.080 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Protocol}
+The roles of Table~\ref{tab:splits} were fixed before any training. Public checkpoints are not used, since all of them were trained on sequences that are our router and development sequences. The experts keep their last epoch and never see sequence 08 during training; Pointcept's default evaluation on it is switched off. Everything fitted after the experts (temperatures, input statistics, class weights, the router and the learned baselines) is fitted on router\_train; every choice (the router configuration, the stacking variant, the best baseline, the calibrators) is made on router\_dev; final\_eval is evaluated once, after everything is frozen.
+
+Two properties of the splits matter for the results. The router's training split contains no bicyclist and no motorcyclist points, and its development split no motorcyclist points, so learned methods can learn never to predict these classes; we therefore also report the mIoU over the 17 classes present in router\_train. And no point beyond 50\,m is labelled in router\_train or router\_dev, while 0.04\% of final\_eval's labelled points lie beyond 50\,m (out to 80.4\,m): everything fitted on the router side is extrapolated there.
+
+\subsection{Pre-registered claim and decision rule}
+Before any result, we registered the primary claim that the router's 19-class mIoU beats stacking (the better of variants 6 and 6b on router\_dev) on router\_dev and on final\_eval, with the decision rule
+\begin{equation}\label{eq:rule}
+\overline{\mathrm{mIoU}}_\text{router} - \overline{\mathrm{mIoU}}_\text{stacking} > \max(\mathrm{range}_\text{router}, \mathrm{range}_\text{stacking}),
+\end{equation}
+means and ranges (largest minus smallest) over seeds 0, 1, 2. After stacking scored below the best single expert with its first seed, and before any router was trained, we added a second comparison with the same rule against the best baseline of any kind on router\_dev (a method without seeds has range 0); it is reported beside the primary claim and replaces nothing. A secondary block bootstrap (1,000 resamples of 50-scan blocks~\cite{kunsch1989bootstrap}) gives a 95\% interval for each difference.
+
+\subsection{Metrics}
+mIoU accumulates one confusion matrix over all scored points of a split; a class without ground-truth points is reported as n/a and left out of the mean. We also report IoU per class, mIoU per range bin (3D distance, bins 0--10, 10--20, 20--30, 30--40 and 40+\,m) and at 30\,m and more, ECE with 15 equal-width confidence bins~\cite{naeini2015ece}, NLL (probabilities clamped at $10^{-12}$) and the Brier score. Gap closed is $(\mathrm{mIoU}-\mathrm{mIoU}_\text{best single})/(\mathrm{mIoU}_\text{oracle}-\mathrm{mIoU}_\text{best single})$, where the oracle takes, per point, the expert that gives the true class more probability. Calibration methods are compared on final\_eval only, since they are fitted on router\_dev. Cost is the number of parameters and the time and GPU memory one scan takes from the experts' outputs to the fused distribution (batch 1, median of 100 scans after 10 warm-up scans).
+
+\subsection{Implementation}
+Everything runs on one NVIDIA RTX PRO 6000 (96\,GB) in free molab notebooks of at most 12\,h, with data, outputs and checkpoints in private Hugging Face repositories. Training SpUNet took 4.3\,h and CENet 23.5\,h over three sessions; one router run takes about 10 to 20\,min, scoring included. All metrics are computed by our own code, which is tested against hand-computed examples.
+
+%=====================================================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Development split: choices and the gates}\label{sec:dev}
+\paragraph{Experts and fusion without training.} On router\_dev SpUNet reaches 61.17\% mIoU and CENet 54.59\%. Their most likely classes differ on 10.4\% of the points (8.3\% within 10\,m, 17.6\% at 40\,m and more), and on 7.9\% exactly one of them is right (4.7\% only SpUNet, 3.2\% only CENet). The oracle reaches 71.57\%, 10.4 points above SpUNet; the mean of probabilities reaches 63.65\%, gaining most within 20\,m (+3.7 and +2.1 points in the first two bins) and losing a little beyond. Fitting the temperatures on router\_train improves each expert's calibration on router\_dev (ECE 7.33\% to 1.91\% for SpUNet, 7.94\% to 1.00\% for CENet) but costs both averages 0.3 mIoU points.
+
+\paragraph{Router grid.} The six configurations reach 63.67\% to 63.86\% mean mIoU with seed ranges of 0.02 to 0.10 points (Table~\ref{tab:grid}). The highest mean, $\lr=1$, $\tau=1$, is fixed. The balance term never acted: its value was 0.0000 in every epoch of every run.
+
+\begin{table}[t]
+\centering
+\caption{Router grid on router\_dev: mIoU (\%) for seeds 0, 1, 2, mean and range.}\label{tab:grid}
+\begin{tabular}{llcccc}
+\toprule
+$\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
+\midrule
+0.1 & 0.25 & 63.68 / 63.68 / 63.66 & 63.67 & 0.02 & 1.24 \\
+0.1 & 1 & 63.63 / 63.67 / 63.71 & 63.67 & 0.08 & 1.52 \\
+0.5 & 0.25 & 63.77 / 63.77 / 63.80 & 63.78 & 0.03 & 1.52 \\
+0.5 & 1 & 63.73 / 63.77 / 63.84 & 63.78 & 0.10 & 2.12 \\
+1 & 0.25 & 63.82 / 63.82 / 63.86 & 63.83 & 0.04 & 1.60 \\
+\textbf{1} & \textbf{1} & 63.82 / 63.86 / 63.89 & \textbf{63.86} & 0.07 & 2.36 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Gate 2.} Table~\ref{tab:dev} lists every method on router\_dev. Stacking falls far below both experts' average and even below SpUNet alone (55.06\% and 54.87\% for 6 and 6b): trained on router\_train, where bicyclist never occurs, both variants learn never to predict it (IoU 0.0 in all six runs, against 73.8\% and 77.2\% for the experts), and both lose further on the other classes. Baseline 6 is fixed as the stacking variant. The best baseline is the mean of probabilities at $T=1$ (63.65\%). The primary rule holds: router $-$ stacking $= +8.79$ points against a threshold of 0.36, with a bootstrap interval of $[+3.50, +10.74]$ and the router ahead in 100.0\% of the resamples. The second comparison holds by its rule, $+0.21$ points against 0.07, but its interval $[-0.49, +1.09]$ includes zero and the router is ahead in only 75.7\% of the resamples. The seed range measures training noise only; the bootstrap shows that on router\_dev the router's lead over averaging cannot be told apart from scan-to-scan variation. And since stacking is itself 6.11 points below SpUNet, the large primary margin says more about stacking than about routing.
+
+\begin{table}[t]
+\centering
+\caption{All methods on router\_dev (1,101 scans, 124,257,553 points): mIoU (\%), mean and range over seeds where there are seeds, and the share of the gap between SpUNet (61.17\%) and the oracle (71.57\%) that each closes.}\label{tab:dev}
+\begin{tabular}{lccc}
+\toprule
+Method & mIoU & Range & Gap closed \\
+\midrule
+1 SpUNet & 61.17 & -- & 0.000 \\
+1 CENet & 54.59 & -- & $-0.632$ \\
+2 Mean of probabilities, $T=1$ & 63.65 & -- & 0.239 \\
+2 Mean of probabilities, $T_k$ & 63.29 & -- & 0.204 \\
+3 Mean of log-probabilities, $T=1$ & 62.50 & -- & 0.128 \\
+3 Mean of log-probabilities, $T_k$ & 62.20 & -- & 0.100 \\
+4 Class-wise weights & 59.62 & -- & $-0.149$ \\
+5 Global weights & 61.39 & -- & 0.021 \\
+6 Stacking & 55.06 & 0.36 & $-0.587$ \\
+6b Residual stacking & 54.87 & 0.15 & $-0.606$ \\
+7 AMVNet-style & 62.14 & 0.71 & 0.094 \\
+\textbf{Router} ($\lr=1$, $\tau=1$) & \textbf{63.86} & 0.07 & \textbf{0.258} \\
+\midrule
+Oracle (uses labels) & 71.57 & -- & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Learned baselines.} The class-wise and global weights (4 and 5), fitted on router\_train, both score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points where the experts disagree) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
+
+\subsection{Final evaluation (RQ1)}\label{sec:final}
+Table~\ref{tab:final} gives every method on final\_eval (sequence 08, 4,071 scans, \FE{points} scored points), evaluated once with the methods fixed at Gate 2. The primary rule \FE{holds / does not hold}: router $-$ stacking $=$ \FE{difference} points against a threshold of \FE{range} (bootstrap interval \FE{interval}). The second comparison against the mean of probabilities at $T=1$ \FE{holds / does not hold}: \FE{difference} points against \FE{range} (interval \FE{interval}).
+
+\begin{table}[t]
+\centering
+\caption{All methods on final\_eval (sequence 08): mIoU, mIoU over the 17 classes present in router\_train, mIoU at 30\,m and more (all \%), and gap closed. Methods with seeds: mean (range).}\label{tab:final}
+\begin{tabular}{lcccc}
+\toprule
+Method & mIoU & mIoU-17 & 30\,m+ & Gap closed \\
+\midrule
+1 SpUNet & \FE{} & \FE{} & \FE{} & \FE{} \\
+1 CENet & \FE{} & \FE{} & \FE{} & \FE{} \\
+2 Mean of probabilities, $T=1$ & \FE{} & \FE{} & \FE{} & \FE{} \\
+2 Mean of probabilities, $T_k$ & \FE{} & \FE{} & \FE{} & \FE{} \\
+3 Mean of log-probabilities, $T=1$ & \FE{} & \FE{} & \FE{} & \FE{} \\
+3 Mean of log-probabilities, $T_k$ & \FE{} & \FE{} & \FE{} & \FE{} \\
+4 Class-wise weights & \FE{} & \FE{} & \FE{} & \FE{} \\
+5 Global weights & \FE{} & \FE{} & \FE{} & \FE{} \\
+6 Stacking & \FE{} & \FE{} & \FE{} & \FE{} \\
+6b Residual stacking & \FE{} & \FE{} & \FE{} & \FE{} \\
+7 AMVNet-style & \FE{} & \FE{} & \FE{} & \FE{} \\
+\textbf{Router} & \FE{} & \FE{} & \FE{} & \FE{} \\
+\midrule
+Oracle (uses labels) & \FE{} & \FE{} & \FE{} & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Which parts matter? (RQ2, router\_dev)}
+Each ablation changes one thing in the router of Gate 2 and is trained with three seeds (Table~\ref{tab:ablations}). Removing the geometry inputs costs most (0.71 points), then the routing loss (0.32), the temperatures (0.30) and the uncertainty inputs (0.22); each is lower by the rule of Eq.~\eqref{eq:rule}, and each falls below plain averaging (63.65\%). The balance term never acted, so removing it changes nothing at all. The geometry inputs act near the sensor (0--10\,m: 69.9 to 68.5\%) and on thin or upright classes (trunk $-2.7$, pole $-2.1$ points). Without the uncertainty inputs the router still sees where a point is but not how sure each expert is: the far range drops (30\,m and more: 43.03 to 41.25\%), and where only SpUNet is right it gets the larger weight on 51.5\% of those points instead of 72.6\%. The temperatures help the router but not averaging: averaging scores 63.65\% at $T=1$ and 63.29\% with $T_k$, the router 63.55\% and 63.86\%. Over $\tau\in[0.1,4]$ the mean mIoU rises steadily from 63.78\% to 63.94\% while ECE rises from 1.08\% to 2.66\%; we keep $\tau=1$ as fixed at Gate 2 rather than choose again on router\_dev. These differences are small and measured on one development sequence; the bootstrap was not applied to them. The neighbourhood ablation planned for RQ2 was not run (Sect.~\ref{sec:limitations}).
+
+\begin{table}[t]
+\centering
+\caption{RQ2 ablations on router\_dev, each changing one thing in the router of Gate 2: mIoU (\%) mean and range over three seeds, difference from the router of Gate 2 and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:ablations}
+\scriptsize
+\begin{tabular}{lccccccc}
+\toprule
+Change & Mean & Range & Diff. & Rule & 30\,m+ & ECE & NLL \\
+\midrule
+none (router of Gate 2) & 63.86 & 0.07 & -- & -- & 43.03 & 2.36 & 0.3983 \\
+$\lr=0$ (no $\mathcal{L}_\text{route}$) & 63.54 & 0.04 & $-0.32$ & lower & 42.95 & 0.95 & 0.3962 \\
+$\lb=0$ (no $\mathcal{L}_\text{bal}$) & 63.86 & 0.07 & $+0.00$ & same in every seed & 43.03 & 2.36 & 0.3983 \\
+without geometry inputs & 63.15 & 0.04 & $-0.71$ & lower & 42.92 & 2.40 & 0.4008 \\
+without uncertainty inputs & 63.63 & 0.04 & $-0.22$ & lower & 41.25 & 3.34 & 0.4047 \\
+$T_k=1$ & 63.55 & 0.05 & $-0.30$ & lower & 43.00 & 4.64 & 0.4977 \\
+$\tau=0.1$ & 63.78 & 0.04 & $-0.08$ & lower & 42.97 & 1.08 & 0.3960 \\
+$\tau=0.5$ & 63.84 & 0.06 & $-0.02$ & within & 43.02 & 2.03 & 0.3976 \\
+$\tau=2$ & 63.90 & 0.01 & $+0.04$ & within & 43.04 & 2.56 & 0.3988 \\
+$\tau=4$ & 63.94 & 0.05 & $+0.08$ & higher & 43.04 & 2.66 & 0.3990 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Where does routing help or hurt? (RQ3)}
+On router\_dev the router's mean weight on SpUNet is 0.499 overall and stays between 0.493 and 0.515 in every range bin; where only SpUNet is right it gives SpUNet the larger weight on 72.6\% of those points, where only CENet is right it gives CENet the larger weight on only 49.8\%. On final\_eval, \FE{mIoU per range bin and per class of the main methods; the router's weight per range bin and per class (figure)}.
+
+\subsection{Is the fused output well calibrated? (RQ4)}
+The calibrators fitted on router\_dev show how each method's confidence is off: a global temperature above 1 means it was too sure. The experts and the averages at $T=1$ are too sure (fitted temperatures 1.75 to 2.11), as is stacking (1.46 to 1.50); the methods that already use the fitted $T_k$, the class-wise and global weights, and the router are slightly too unsure (0.89 to 0.97), and the AMVNet-style head is about right (1.02 to 1.03). DeptS's temperature falls with distance for every method; fitted on points up to 50\,m, it sharpens many methods strongly at 80\,m. On final\_eval, \FE{ECE, NLL and Brier of every method before and after each calibrator, overall and per range bin; reliability diagrams}.
+
+\subsection{What does it cost? (RQ6)}
+The router has 5,186 parameters, the AMVNet-style head 8,881 and the stacking network 25,619. Per scan, \FE{time and peak GPU memory of the router, stacking, the AMVNet-style head and averaging, and the experts' own time}.
+
+%=====================================================================================================
+\section{Limitations}\label{sec:limitations}
+\begin{itemize}
+\item \textbf{The lead over averaging is small.} On router\_dev it passes the pre-registered rule only because the rule's threshold is a seed range, which measures training noise but not which scans are scored; its bootstrap interval includes zero. \FE{The same on final\_eval.}
+\item \textbf{A weak control.} Stacking with the same inputs falls 6.11 points below SpUNet on router\_dev, largely because the router side never shows two classes. The primary claim therefore rests on a control that is weak for a reason unrelated to routing; the second comparison and residual stacking (6b) were added for this reason.
+\item \textbf{One expert seed each}, because of cost: the variance of the experts is not measured.
+\item \textbf{Label coverage.} router\_train has no bicyclist or motorcyclist points and no labelled point beyond 50\,m; final\_eval has both. Everything fitted on the router side is extrapolated there, DeptS most visibly.
+\item \textbf{Calibrator fits.} Six of the twenty fits of the calibration head stopped at their cap of 500 iterations; their in-sample NLL was still falling by more than $10^{-5}$ per 50 iterations.
+\item \textbf{Not done.} The planned robustness test with half of the laser rows removed (RQ5) and the per-point versus neighbourhood ablation of the router were deferred for lack of time.
+\item \textbf{Metric blind spots.} mIoU weights a class with 0.005\% of the points like road; per-point scores ignore object-level errors; ECE depends on its binning; and the data come from one region and one sensor.
+\end{itemize}
+
+\section{Conclusion}
+A 5k-parameter router over two frozen LiDAR experts, trained with a routing objective on sequences the experts never saw, closes about a quarter of the gap between the better expert and the per-point oracle on the development split, more than any other fusion we tried, and beats a stacking network with the same inputs by a wide margin. Its advantage over simply averaging the two experts, however, is a fraction of a point and not clear of scan-to-scan variation, and every part of the router is needed for even that. \FE{One sentence on final\_eval.} Most of the oracle's lead remains: knowing which expert to trust at a point is harder than the experts' disagreement suggests.
+
+\section*{Statements}
+\paragraph{Code and data.} \TODO{repository link}. The code, configurations and checkpoints are released with the report; SemanticKITTI must be obtained from its authors under its licence.
+\paragraph{Use of AI tools.} \TODO{State the use of AI tools as the course requires: an AI coding assistant (Claude Code) wrote and tested most of the code and drafted this report under the authors' direction; every number comes from scripts run by the authors. Adjust to the instructor's policy.}
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}

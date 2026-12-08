@@ -207,4 +207,5 @@ The remaining steps are added as they are built: pack the data, train the two ex
                                         methods.py (every method's output for one scan), calibration.py (baseline 8, the head)
     eval/                               metrics; accumulate.py (their sums on the GPU, for many methods at once)
     tests/                              split, config, metric and dump tests
+    report/                             the LNCS report (LaTeX; compiled on Overleaf, see report/README.md)
     results/                            git-ignored; every reported number is produced here by a script

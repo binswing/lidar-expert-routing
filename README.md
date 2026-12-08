@@ -181,7 +181,7 @@ Everything except the laptop checks ran in molab notebooks: one NVIDIA RTX PRO 6
 | 10 | Gate 2: the three choices, both rules, the bootstrap | `scripts/gate2.py` | minutes |
 | 11 | RQ2 ablations, 27 runs | `scripts/ablations.py`, as a background job; `--table` | 5.2 h |
 | 12 | Calibrators for the 20 methods | `scripts/fit_calibration.py`, as a background job; `--table` | about 2 h |
-| 13 | final_eval, once | `scripts/restore_data.py --roles final_eval`, `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval`, `scripts/final_eval.py`; `--table` prints the stored result again | 30 min |
+| 13 | final_eval, once | `scripts/restore_data.py --roles final_eval`, `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval`, `scripts/final_eval.py`; `--table` prints the stored result again, `--reliability` the data of the reliability diagrams | 30 min |
 
 Steps 2 and 3 write `spunet-v1` and `cenet-v1` to the checkpoint repo; later steps fetch everything they need from there. `scripts/final_eval.py` refuses to score sequence 08 a second time, so a reproduction needs fresh repos.
 

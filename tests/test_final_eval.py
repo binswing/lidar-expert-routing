@@ -265,3 +265,49 @@ def test_the_oracle_takes_the_experts_as_stored_whatever_the_temperatures(monkey
     loaded = final_eval.frame_loader(args, {}, scale)("08/000000")
     assert np.array_equal(loaded.ceilings["oracle"], expected)
     assert np.array_equal(loaded.ceilings["either_right"], metrics.either_right_prediction(as_stored, target.astype(np.int64)))
+
+
+def test_the_reliability_data_pools_the_seeds_of_the_stored_scores(world, capsys):
+    tmp, repo, uploads, arguments, patch = world
+    if not (repo / final_eval.SCORES).exists():          # run alone: score first
+        assert run(patch, *arguments) == 0
+    count = len(uploads)
+    capsys.readouterr()
+    assert run(patch, "--reliability") == 0
+    out = capsys.readouterr().out
+    assert len(uploads) == count and "=== reliability on final_eval" in out and out.isascii()
+    scores = json.loads((repo / final_eval.SCORES).read_text())
+    rows = [line.split(" | ") for line in out.splitlines() if line.count(" | ") == 4 and not line.startswith("method |")]
+    assert len(rows) == 12 * 4                            # every method of the made-up world (one seed), 4 variants
+    by = {(label, variant): (points, confidence, accuracy) for label, variant, points, confidence, accuracy in rows}
+    router = scores["methods"]["router-lambda1-tau1-seed0"]
+    label = router["label"].rsplit(", seed ", 1)[0]
+    for variant, stored in (("as is", router["scores"]["reliability"]),
+                            ("calibration head", router["calibrated"]["head"]["reliability"])):
+        points, confidence, accuracy = (part.split() for part in by[(label, variant)])
+        assert [int(p) for p in points] == stored["bin_points"] and sum(map(int, points)) == router["scores"]["points"]
+        for ours, theirs in ((confidence, stored["bin_confidence"]), (accuracy, stored["bin_accuracy"])):
+            assert [None if v == "-" else float(v) for v in ours] == \
+                [None if v is None else round(v, 4) for v in theirs], variant
+
+
+def test_pooling_two_seeds_weights_each_bin_by_its_points():
+    bins = metrics.load_config()["ece_bins"]
+
+    def reliability(points, confidence, accuracy):
+        return {"bin_points": points + [0] * (bins - 2), "bin_confidence": confidence + [None] * (bins - 2),
+                "bin_accuracy": accuracy + [None] * (bins - 2)}
+
+    seeds = {0: reliability([10, 0], [0.5, None], [0.4, None]), 1: reliability([30, 5], [0.7, 0.2], [0.8, 0.0])}
+    method_list, entries = [], {}
+    for seed, rel in seeds.items():
+        key = f"router-lambda1-tau1-seed{seed}"
+        method_list.append({"key": key, "label": f"router, seed {seed}", "family": "router", "name": key, "variant": None,
+                            "seed": seed})
+        entries[key] = {"scores": {"reliability": rel}, "calibrated": {kind: {"reliability": rel} for kind in calibration.KINDS}}
+    lines = final_eval.reliability_lines({"method_list": method_list, "methods": entries})
+    label, variant, points, confidence, accuracy = lines[2].split(" | ")
+    assert (label, variant) == ("router", "as is") and len(lines) == 2 + 4
+    assert points.split()[:3] == ["40", "5", "0"]
+    assert confidence.split()[:3] == [f"{(10 * 0.5 + 30 * 0.7) / 40:.4f}", "0.2000", "-"]
+    assert accuracy.split()[:3] == [f"{(10 * 0.4 + 30 * 0.8) / 40:.4f}", "0.0000", "-"]

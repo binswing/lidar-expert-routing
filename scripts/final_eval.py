@@ -2,6 +2,7 @@
 
     python scripts/final_eval.py            # scores every method once, stores the scores, then prints the result
     python scripts/final_eval.py --table    # prints the result again from the stored scores; scores nothing
+    python scripts/final_eval.py --reliability   # prints only the data of the reliability diagrams (RQ4); the same
 
 Needs, on disk: the scans and labels of final_eval (scripts/restore_data.py --roles final_eval) and both experts'
 outputs for them, computed in the same session and never stored (PLAN §5.3):
@@ -475,11 +476,41 @@ def analyse(scores: dict, confusions: dict) -> tuple[dict, list[str]]:
     return out, lines
 
 
+def reliability_lines(scores: dict) -> list[str]:
+    """The data of the reliability diagrams (RQ4), from the stored scores: for every method (its seeds pooled) as it
+    is and after each calibrator, per confidence bin, the number of points, their mean confidence and their accuracy.
+    Pooling weights each seed's bin by its points, so a pooled bin is the bin of all the seeds' points together."""
+    every = [methods.Method(**m) for m in scores["method_list"]]
+    bins = metrics.load_config()["ece_bins"]
+    lines = [f"\n=== reliability on {ROLE} (PLAN section 9, RQ4): {bins} equal-width confidence bins, bin b holding the "
+             f"confidences in (b/{bins}, (b+1)/{bins}]; a method's seeds pooled, each bin weighted by its points ===",
+             "method | variant | points per bin | mean confidence per bin | accuracy per bin ('-': no point)"]
+    variants = {"as is": None, **{calibration.LABELS[kind]: kind for kind in calibration.KINDS}}
+    for label, keys in families(every):
+        for variant, kind in variants.items():
+            entries = [scores["methods"][k]["scores"]["reliability"] if kind is None else
+                       scores["methods"][k]["calibrated"][kind]["reliability"] for k in keys]
+            points = [sum(e["bin_points"][b] for e in entries) for b in range(bins)]
+
+            def pooled(field: str) -> list[str]:
+                out = []
+                for b in range(bins):
+                    total = sum(e["bin_points"][b] * e[field][b] for e in entries if e["bin_points"][b])
+                    out.append(f"{total / points[b]:.4f}" if points[b] else "-")
+                return out
+
+            lines.append(f"{label} | {variant} | " + " ".join(map(str, points)) + " | "
+                         + " ".join(pooled("bin_confidence")) + " | " + " ".join(pooled("bin_accuracy")))
+    return lines
+
+
 # ---------------------------------------------------------------------------- the script
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", action="store_true", help="print the result from the stored scores; score nothing")
+    parser.add_argument("--reliability", action="store_true",
+                        help="print only the data of the reliability diagrams, from the stored scores; score nothing")
     parser.add_argument("--seeds", type=int, nargs="+", default=list(runs.SEEDS))
     parser.add_argument("--dumps", type=Path, default=Path("/tmp/dumps"), help="holds <expert>/sequences/SS/NNNNNN.npy")
     parser.add_argument("--data-root", type=Path, default=Path("/tmp/data"), help="holds dataset/sequences/SS/...")
@@ -488,6 +519,7 @@ def main() -> int:
     parser.add_argument("--weights", type=Path, metavar="FILE", help="default: results/router/weights.json")
     parser.add_argument("--workers", type=int, default=8, help="parallel readers of the per-frame files")
     args = parser.parse_args()
+    args.table = args.table or args.reliability
 
     found = hf_store.check("checkpoints", write=not args.table)
     print(f"checkpoint repo: {found['repo']} (private{'' if args.table else ', writable'})", flush=True)
@@ -502,6 +534,9 @@ def main() -> int:
             print(f"STOP: final_eval was scored once already ({scores['finished_utc']}); it is never scored again "
                   "(PLAN section 4 rule 6). --table prints the stored result.")
             return 1
+        if args.reliability:
+            print("\n".join(reliability_lines(scores)))
+            return 0
         with np.load(hf_store.download("checkpoints", CONFUSIONS, folder / "_repo")) as stored:
             confusions = {name: stored[name] for name in stored.files}
         result, lines = analyse(scores, confusions)

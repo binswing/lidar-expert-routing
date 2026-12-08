@@ -8,6 +8,7 @@
 \usepackage[T1]{fontenc}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{adjustbox}
 \usepackage{graphicx}
 \usepackage[table]{xcolor}
 \usepackage{pgfplots}
@@ -118,6 +119,7 @@ A calibrator divides a method's log-probabilities by a positive temperature and 
 \begin{table}[t]
 \centering
 \caption{Splits. Roles are whole sequences; points and labelled points from the label files.}\label{tab:splits}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{llrrrl}
 \toprule
 Role & Sequences & Scans & Points & Labelled & Used for \\
@@ -128,12 +130,14 @@ router\_dev & 06 & 1,101 & 134,652,688 & 92.3\% & every choice, both gates, cali
 final\_eval & 08 & 4,071 & 499,079,562 & 95.5\% & one evaluation of every method \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \begin{table}[t]
 \centering
 \caption{Class distribution: share of each role's labelled points (\%).}\label{tab:classes}
 \scriptsize
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lrrrr|lrrrr}
 \toprule
 Class & exp.\_train & r.\_train & r.\_dev & final & Class & exp.\_train & r.\_train & r.\_dev & final \\
@@ -150,6 +154,7 @@ road & 20.565 & 19.472 & 22.746 & 18.450 & pole & 0.271 & 0.277 & 0.696 & 0.350 
  & & & & & traffic-sign & 0.048 & 0.072 & 0.265 & 0.080 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \subsection{Protocol}
@@ -181,6 +186,7 @@ Everything runs on one NVIDIA RTX PRO 6000 (96\,GB) in free molab notebooks of a
 \begin{table}[t]
 \centering
 \caption{Router grid on router\_dev: mIoU (\%) for seeds 0, 1, 2, mean and range.}\label{tab:grid}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{llcccc}
 \toprule
 $\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
@@ -193,6 +199,7 @@ $\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
 \textbf{1} & \textbf{1} & 63.82 / 63.86 / 63.89 & \textbf{63.86} & 0.07 & 2.36 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \paragraph{Gate 2.} Table~\ref{tab:dev} lists every method on router\_dev. Stacking falls far below both experts' average and even below SpUNet alone (55.06\% and 54.87\% for 6 and 6b): trained on router\_train, where bicyclist never occurs, both variants learn never to predict it (IoU 0.0 in all six runs, against 73.8\% and 77.2\% for the experts), and both lose further on the other classes. Baseline 6 is fixed as the stacking variant. The best baseline is the mean of probabilities at $T=1$ (63.65\%). The primary rule holds: router $-$ stacking $= +8.79$ points against a threshold of 0.36, with a bootstrap interval of $[+3.50, +10.74]$ and the router ahead in 100.0\% of the resamples. The second comparison holds by its rule, $+0.21$ points against 0.07, but its interval $[-0.49, +1.09]$ includes zero and the router is ahead in only 75.7\% of the resamples. The seed range measures training noise only; the bootstrap shows that on router\_dev the router's lead over averaging cannot be told apart from scan-to-scan variation. And since stacking is itself 6.11 points below SpUNet, the large primary margin says more about stacking than about routing.
@@ -200,6 +207,7 @@ $\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
 \begin{table}[t]
 \centering
 \caption{All methods on router\_dev (1,101 scans, 124,257,553 points): mIoU (\%), mean and range over seeds where there are seeds, and the share of the gap between SpUNet (61.17\%) and the oracle (71.57\%) that each closes.}\label{tab:dev}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lccc}
 \toprule
 Method & mIoU & Range & Gap closed \\
@@ -220,6 +228,7 @@ Method & mIoU & Range & Gap closed \\
 Oracle (uses labels) & 71.57 & -- & 1 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \paragraph{Learned baselines.} The class-wise and global weights (4 and 5), fitted on router\_train, both score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points where the experts disagree) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
@@ -230,6 +239,7 @@ Table~\ref{tab:final} gives every method on final\_eval (sequence 08, 4,071 scan
 \begin{table}[t]
 \centering
 \caption{All methods on final\_eval (sequence 08): mIoU, mIoU over the 17 classes present in router\_train, mIoU at 30\,m and more (all \%), and gap closed. Methods with seeds: mean (range). Bold: the best method in each column.}\label{tab:final}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lcccc}
 \toprule
 Method & mIoU & mIoU-17 & 30\,m+ & Gap closed \\
@@ -250,6 +260,7 @@ Method & mIoU & mIoU-17 & 30\,m+ & Gap closed \\
 Oracle (uses labels) & 73.25 & -- & -- & 1 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \subsection{Which parts matter? (RQ2, router\_dev)}
@@ -259,6 +270,7 @@ Each ablation changes one thing in the router of Gate 2 and is trained with thre
 \centering
 \caption{RQ2 ablations on router\_dev, each changing one thing in the router of Gate 2: mIoU (\%) mean and range over three seeds, difference from the router of Gate 2 and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:ablations}
 \scriptsize
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lccccccc}
 \toprule
 Change & Mean & Range & Diff. & Rule & 30\,m+ & ECE & NLL \\
@@ -275,6 +287,7 @@ $\tau=2$ & 63.90 & 0.01 & $+0.04$ & within & 43.04 & 2.56 & 0.3988 \\
 $\tau=4$ & 63.94 & 0.05 & $+0.08$ & higher & 43.04 & 2.66 & 0.3990 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \subsection{Where does routing help or hurt? (RQ3)}
@@ -285,6 +298,7 @@ On final\_eval (Table~\ref{tab:bins}, Fig.~\ref{fig:range}a) the router loses to
 \begin{table}[t]
 \centering
 \caption{mIoU (\%) per range bin on final\_eval, means over seeds.}\label{tab:bins}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lcccccc}
 \toprule
 Method & 0--10\,m & 10--20\,m & 20--30\,m & 30--40\,m & 40+\,m & 30\,m+ \\
@@ -297,16 +311,19 @@ Method & 0--10\,m & 10--20\,m & 20--30\,m & 30--40\,m & 40+\,m & 30\,m+ \\
 Router & 64.84 & 65.04 & 60.75 & \textbf{51.59} & \textbf{43.21} & \textbf{49.17} \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \begin{figure}[t]
 \centering
+\begin{adjustbox}{max width=\linewidth}
 \begin{tikzpicture}
 \begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.5cm}, width=0.5\linewidth, height=5cm,
   xtick={1,2,3,4,5}, xticklabels={0--10,10--20,20--30,30--40,40+}, xmin=0.7, xmax=5.3, xlabel={range (m)},
   ymajorgrids, tick label style={font=\scriptsize}, label style={font=\scriptsize}, title style={font=\scriptsize}]
 \nextgroupplot[title={(a) mIoU per range bin, final\_eval}, ylabel={mIoU (\%)}, ymin=30, ymax=70,
-  legend style={font=\tiny, at={(0.03,0.03)}, anchor=south west}]
+  legend style={font=\tiny, at={(0.5,-0.4)}, anchor=north, legend columns=2,
+    /tikz/every even column/.append style={column sep=6pt}}]
 \addplot+[mark=*, thick] coordinates {(1,64.84) (2,65.04) (3,60.75) (4,51.59) (5,43.21)};
 \addlegendentry{Router}
 \addplot+[mark=square*] coordinates {(1,66.55) (2,65.39) (3,59.62) (4,49.13) (5,41.09)};
@@ -315,10 +332,10 @@ Router & 64.84 & 65.04 & 60.75 & \textbf{51.59} & \textbf{43.21} & \textbf{49.17
 \addlegendentry{SpUNet}
 \addplot+[mark=diamond*] coordinates {(1,61.61) (2,60.53) (3,49.11) (4,40.29) (5,35.54)};
 \addlegendentry{CENet}
-\addplot+[mark=o, dashed] coordinates {(1,54.13) (2,54.08) (3,52.69) (4,44.19) (5,37.95)};
+\addplot+[mark=o, dashed, mark options={solid}] coordinates {(1,54.13) (2,54.08) (3,52.69) (4,44.19) (5,37.95)};
 \addlegendentry{Stacking}
 \nextgroupplot[title={(b) router $-$ mean of probabilities ($T=1$)}, ylabel={mIoU points}, ymin=-2.5, ymax=3,
-  legend style={font=\tiny, at={(0.03,0.97)}, anchor=north west}]
+  legend style={font=\tiny, at={(0.97,0.03)}, anchor=south east}]
 \addplot[black, thin, forget plot] coordinates {(0.7,0) (5.3,0)};
 \addplot+[mark=*, thick] coordinates {(1,-1.71) (2,-0.35) (3,1.13) (4,2.46) (5,2.12)};
 \addlegendentry{final\_eval}
@@ -326,6 +343,7 @@ Router & 64.84 & 65.04 & 60.75 & \textbf{51.59} & \textbf{43.21} & \textbf{49.17
 \addlegendentry{router\_dev}
 \end{groupplot}
 \end{tikzpicture}
+\end{adjustbox}
 \caption{(a) mIoU per range bin on final\_eval (means over seeds). (b) The router's difference from plain averaging per range bin, on both splits (router\_dev from values printed to 0.1). On both, the router loses within 10\,m and gains from 20\,m on.}\label{fig:range}
 \end{figure}
 
@@ -333,6 +351,7 @@ Router & 64.84 & 65.04 & 60.75 & \textbf{51.59} & \textbf{43.21} & \textbf{49.17
 \centering
 \scriptsize
 \setlength{\tabcolsep}{5pt}
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lccccc}
 \toprule
 Class & 0--10\,m & 10--20\,m & 20--30\,m & 30--40\,m & 40+\,m \\
@@ -360,6 +379,7 @@ traffic-sign & \cellcolor{blue!19!white}0.578 & \cellcolor{orange!1!white}0.496 
 all points & \cellcolor{orange!2!white}0.493 & \cellcolor{orange!1!white}0.496 & \cellcolor{orange!1!white}0.495 & \cellcolor{orange!5!white}0.479 & \cellcolor{orange!10!white}0.458 \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \caption{The router's mean weight on SpUNet per class and range bin on final\_eval (means over seeds; the weight on CENet is one minus it). Blue: more weight on SpUNet; orange: more on CENet; the colour is full at 0.25 from an even split.}\label{fig:weights}
 \end{figure}
 
@@ -370,6 +390,7 @@ The calibrators fitted on router\_dev show how each method's confidence is off: 
 \centering
 \caption{Calibration on final\_eval: ECE (\%) and NLL as the method is (--) and after each calibrator fitted on router\_dev (G: global temperature, D: DeptS, H: calibration head); means over seeds. Below: the router's ECE (\%) per range bin.}\label{tab:calibration}
 \scriptsize
+\begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lcccc|cccc}
 \toprule
  & \multicolumn{4}{c|}{ECE} & \multicolumn{4}{c}{NLL} \\
@@ -390,6 +411,7 @@ Router, 30--40\,m & 12.19 & 8.68 & 4.23 & 3.43 & & & & \\
 Router, 40+\,m & 14.92 & 10.99 & 2.97 & 3.14 & & & & \\
 \bottomrule
 \end{tabular}
+\end{adjustbox}
 \end{table}
 
 \subsection{What does it cost? (RQ6)}

@@ -209,7 +209,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `24_reliability.ipynb` | the data of the reliability diagrams, from the stored final_eval scores, 9 Dec |
 | `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans: the odd rows of CENet's range image hold about half the points (median 49.8%), unevenly by range; the point order gives the laser lines in most scans, 9 Dec |
 | `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job (23.6 min), and the table: every method loses 2.59 to 6.06 mIoU points, the router 3.48, the plain average 4.23, 9 Dec |
-| `27_neighbourhood.ipynb` | the RQ2 ablation per-point vs neighbourhood on router_dev: the statistics of the 76 inputs and 9 runs as a background job, and their tables (next, cells 4 to 6) |
+| `27_neighbourhood.ipynb` | the RQ2 ablation per-point vs neighbourhood on router_dev: the statistics of the 76 inputs and 9 runs as a background job (this notebook is of a later session that found all 9 stored), and their tables (router +0.91 to 64.76%, baseline 7 +1.27, stacking +0.10), 9 Dec |
 
 `scripts/molab/result/` is git-ignored.
 

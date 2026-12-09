@@ -276,7 +276,7 @@ Each ablation changes one thing in the router of Gate 2 and is trained with thre
 \begin{table}[t]
 \centering
 \caption{RQ2 ablations on router\_dev, each changing one thing in the router of Gate 2: mIoU (\%) mean and range over three seeds, difference from the router of Gate 2 and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:ablations}
-\scriptsize
+\small
 \begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lccccccc}
 \toprule
@@ -300,15 +300,15 @@ $\tau=4$ & 63.94 & 0.05 & $+0.08$ & higher & 43.04 & 2.66 & 0.3990 \\
 \begin{table}[t]
 \centering
 \caption{RQ2, per-point versus neighbourhood on router\_dev: the router of Gate~2, stacking (6) and the AMVNet-style refinement (7), each without and with the 76 neighbourhood inputs, and the per-point router widened to about the size of the neighbourhood router (width 92), three seeds each. Parameters; mIoU (\%) mean and range over the seeds, the difference of the means from the method's per-point row and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:neighbourhood}
-\scriptsize
+\small
 \begin{adjustbox}{max width=\linewidth}
 \begin{tabular}{lcccccccc}
 \toprule
 Method & Params & Mean & Range & Diff. & Rule & 30\,m+ & ECE & NLL \\
 \midrule
 Router & 5,186 & 63.86 & 0.07 & -- & -- & 43.03 & 2.36 & 0.3983 \\
-\quad width 92 & 10,030 & 63.91 & 0.08 & $+0.05$ & within & 43.02 & 2.35 & 0.3982 \\
 \quad + neighbourhood & 10,050 & 64.76 & 0.26 & $+0.91$ & higher & 43.72 & 2.20 & 0.3973 \\
+\quad width 92, per point & 10,030 & 63.91 & 0.08 & $+0.05$ & within & 43.02 & 2.35 & 0.3982 \\
 Stacking (6) & 25,619 & 55.06 & 0.36 & -- & -- & 40.22 & 4.42 & 0.5017 \\
 \quad + neighbourhood & 35,347 & 55.16 & 1.03 & $+0.10$ & within & 40.36 & 4.54 & 0.5146 \\
 AMVNet-style (7) & 8,881 & 62.14 & 0.71 & -- & -- & 41.72 & 1.10 & 0.4131 \\

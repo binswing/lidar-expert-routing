@@ -167,7 +167,7 @@ class AMVNetHead(nn.Module):
 
 def build(method: str, context: bool = False, **options) -> nn.Module:
     """The model of a method. `context` adds the 76 neighbourhood inputs (the neighbourhood ablation, any method);
-    `options` go to the router only (its `columns`); the other methods take none."""
+    `options` go to the router only (its `columns`, or its `hidden` width); the other methods take none."""
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}'; expected one of {METHODS}")
     if method == "router":

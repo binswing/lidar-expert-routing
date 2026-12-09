@@ -37,21 +37,28 @@ TAU_SWEEP = (0.1, 0.5, 2.0, 4.0)        # beside the grid's 0.25 and 1
 # the RQ2 ablation "per-point vs neighbourhood" (PLAN §7; scope fixed on 9 Dec, §16): these three methods, each with
 # the 76 neighbourhood inputs added, against their stored per-point runs
 NEIGHBOURHOOD_SCRIPTS = {"router": "train_router.py", "stacking": "train_stacking.py", "amvnet": "train_amvnet.py"}
+HIDDEN = 64   # the width of the router's two hidden layers (PLAN §7)
+# the size control of that ablation (PLAN §16, 9 Dec): the per-point router at the width that gives it the number of
+# parameters nearest to the neighbourhood router's 10,050: 13 -> 92 -> 92 -> 2, 10,030 parameters
+SIZE_CONTROL_HIDDEN = 92
 
 
 def run_name(lambda_route: float, tau: float, seed: int, lambda_balance: float = LAMBDA_BALANCE,
              balance_floor: float = BALANCE_FLOOR, without: str | None = None, unit_temperatures: bool = False,
-             neighbourhood: bool = False) -> str:
+             neighbourhood: bool = False, hidden: int = HIDDEN) -> str:
     """The name of a router run. lambda_balance and the floor appear only when they are not the plan's defaults;
-    a group of inputs left out, T = 1 and the neighbourhood inputs only when an ablation asks for them."""
+    a group of inputs left out, T = 1, the neighbourhood inputs and another width only when an ablation asks for them."""
     if without is not None and without not in WITHOUT:
         raise ValueError(f"unknown group of inputs '{without}'; expected one of {WITHOUT}")
+    if hidden < 1:
+        raise ValueError(f"the hidden width must be at least 1, got {hidden}")
     return (f"router-lambda{lambda_route:g}-tau{tau:g}"
             + (f"-balance{lambda_balance:g}" if lambda_balance != LAMBDA_BALANCE else "")
             + (f"-floor{balance_floor:g}" if balance_floor != BALANCE_FLOOR else "")
             + (f"-without-{without}" if without else "")
             + ("-temperature1" if unit_temperatures else "")
             + ("-neighbourhood" if neighbourhood else "")
+            + (f"-hidden{hidden}" if hidden != HIDDEN else "")
             + f"-seed{seed}")
 
 
@@ -85,6 +92,22 @@ def neighbourhood_runs(lambda_route: float, tau: float, stacking: str, seeds: tu
                     "name": learned_name("amvnet", seed, neighbourhood=True),
                     "arguments": ["--seed", str(seed), "--neighbourhood"], "per_point": learned_name("amvnet", seed)})
     return out
+
+
+def size_control_runs(lambda_route: float, tau: float, seeds: tuple[int, ...] = SEEDS,
+                      hidden: int = SIZE_CONTROL_HIDDEN) -> list[dict]:
+    """The runs of the size control of the neighbourhood ablation, one per seed: the per-point router of Gate 2 with
+    both hidden layers `hidden` wide, so that it has about as many parameters as the neighbourhood router.
+
+    Each entry has the keys of `neighbourhood_runs` ("per_point" is the stored run of width 64) and also
+    "neighbourhood", the name of the neighbourhood router of the same seed.
+    """
+    return [{"method": "router", "label": f"router (lambda_route {lambda_route:g}, tau {tau:g}), width {hidden}",
+             "script": "router", "seed": seed, "name": run_name(lambda_route, tau, seed, hidden=hidden),
+             "arguments": ["--lambda-route", f"{lambda_route:g}", "--tau", f"{tau:g}", "--seed", str(seed),
+                           "--hidden", str(hidden)],
+             "per_point": run_name(lambda_route, tau, seed),
+             "neighbourhood": run_name(lambda_route, tau, seed, neighbourhood=True)} for seed in seeds]
 
 
 def report_path(name: str) -> str:

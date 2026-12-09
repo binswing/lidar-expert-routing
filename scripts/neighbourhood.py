@@ -14,9 +14,17 @@ per-point; this is an ablation, and the larger first layer means a gain may come
 capacity as well as from the neighbourhood (stacking gets the same inputs, which bounds
 this but does not remove it).
 
+The size control (proposed after the 9 runs and agreed by the user on 9 Dec, PLAN §16):
+the per-point router of Gate 2 with both hidden layers 92 wide instead of 64, 10,030
+parameters against the 10,050 of the neighbourhood router, seeds 0, 1, 2 (router/runs.py
+`size_control_runs`; scripts/train_router.py --hidden 92). The job trains these 3 runs
+after the 9 above. Their table compares width 92 with width 64 (the size alone) and the
+neighbourhood router with width 92 (the inputs at about the same size).
+
 Before the first run, the statistics of the 76 inputs on router_train are computed once
-(scripts/fit_neighbourhood_stats.py) if the checkpoint repo does not hold them; every
-run needs them, so if that fails nothing is trained. Each run is one call of
+(scripts/fit_neighbourhood_stats.py) if the checkpoint repo does not hold them and a run
+with the neighbourhood inputs is still missing; those runs need them, so if that fails
+nothing is trained. Each run is one call of
 scripts/train_router.py, train_stacking.py or train_amvnet.py with --neighbourhood,
 which stores it in the checkpoint repo when it ends; each finds the neighbours of every
 point of the training scans first (a few minutes, about 21 GB of memory). A stored run
@@ -78,13 +86,13 @@ def choices(listing: set[str], folder: Path) -> tuple[float, float, str] | None:
 def train(missing: list[dict], listing: set[str], folder: Path) -> None:
     """The statistics if needed, then the runs one after another. A run counts only once its report is in the
     checkpoint repo."""
-    if files.FEATURE_STATS_CONTEXT not in listing:
+    if files.FEATURE_STATS_CONTEXT not in listing and any("--neighbourhood" in run["arguments"] for run in missing):
         print(f"\n=== neighbourhood: the statistics of the 76 inputs are not stored yet; computing them, started {now()} ===",
               flush=True)
         code = launch([sys.executable, str(FIT_STATS)])
         if code != 0 or files.FEATURE_STATS_CONTEXT not in router_grid.stored():
-            print(f"=== neighbourhood: the statistics FAILED (exit code {code}); every run needs them, so nothing is "
-                  "trained; what it printed is above ===", flush=True)
+            print(f"=== neighbourhood: the statistics FAILED (exit code {code}); the runs with the neighbourhood inputs "
+                  "need them, so nothing is trained; what it printed is above ===", flush=True)
             return
         print(f"=== neighbourhood: the statistics are stored as {files.FEATURE_STATS_CONTEXT} ===", flush=True)
     failures, minutes = 0, []
@@ -187,6 +195,73 @@ def show(listing: set[str], chosen: tuple[float, float, str], seeds: tuple[int, 
     return stored_runs == len(plan)
 
 
+def show_control(listing: set[str], chosen: tuple[float, float, str], seeds: tuple[int, ...], folder: Path) -> bool:
+    """Print the size control beside the router's per-point and neighbourhood runs. Returns True if every run of the
+    size control is stored."""
+    control = runs.size_control_runs(chosen[0], chosen[1], seeds)
+    names = {"plain": {run["seed"]: run["per_point"] for run in control},
+             "wide": {run["seed"]: run["name"] for run in control},
+             "neighbourhood": {run["seed"]: run["neighbourhood"] for run in control}}
+    reports = router_grid.fetch(sorted({name for group in names.values() for name in group.values()}), listing, folder)
+    stored_runs = sum(run["name"] in reports for run in control)
+    wide = runs.SIZE_CONTROL_HIDDEN
+    print(f"\n=== RQ2, size control, on router_dev: {stored_runs} of {len(control)} runs are in the checkpoint repo; the "
+          f"per-point router (lambda_route {chosen[0]:g}, tau {chosen[1]:g}) with both hidden layers {wide} wide, about "
+          "the size of the neighbourhood router ===")
+    rows = {"plain": f"per-point, width {runs.HIDDEN} (Gate 2)", "wide": f"per-point, width {wide}",
+            "neighbourhood": f"neighbourhood, width {runs.HIDDEN}"}
+    groups = {key: {seed: reports[name] for seed, name in names[key].items() if name in reports} for key in rows}
+    summaries = {key: runs.over_seeds(found) for key, found in groups.items() if found}
+    print("mIoU over the 19 classes (%): every seed, the mean and the range over the seeds")
+    print(f"  {'':<{LABEL}}|" + "".join(f"{f'seed {seed}':>8}" for seed in seeds) + f" |{'mean':>8}{'range':>8} |")
+    for key, label in rows.items():
+        summary = summaries.get(key)
+        if summary is None:
+            print(f"  {label:<{LABEL}}| not in the checkpoint repo yet")
+            continue
+        miou = summary["miou"]
+        cells = "".join(percent(miou["values"][seed]) if seed in miou["values"] else f"{'-':>8}" for seed in seeds)
+        print(f"  {label:<{LABEL}}|{cells} |{percent(miou['mean'])}{percent(miou['range'])} |"
+              + (f"   ({len(miou['values'])} of {len(seeds)} seeds)" if len(miou["values"]) != len(seeds) else ""))
+    print("the difference of the means against the larger of the two ranges, and what the rule of PLAN section 6 says")
+    print("(for the record):")
+    print(f"  {'':<{LABEL}}|{'diff':>8}{'larger':>8} |")
+    for key, base, label in (("wide", "plain", f"width {wide} minus width {runs.HIDDEN} (size alone)"),
+                             ("neighbourhood", "wide", f"neighbourhood minus width {wide} (same size)")):
+        if key not in summaries or base not in summaries:
+            print(f"  {label:<{LABEL}}|{'-':>8}{'-':>8} | not both in the checkpoint repo yet")
+            continue
+        difference, largest, text = ablations.verdict(summaries[key]["miou"], summaries[base]["miou"], seeds)
+        print(f"  {label:<{LABEL}}|" + (f"{'-':>8}{'-':>8}" if difference is None
+                                         else f"{100 * difference:+8.2f}{percent(largest)}") + f" | {text}")
+    keys = [key for key in rows if key in summaries]
+    if not keys:
+        return False
+    first = next(iter(groups[keys[0]].values()))
+    far = f"{first['dev']['far']['from_m']:g} m"
+    print(f"\nmeans over the seeds: parameters, mIoU over the 17 router-side classes, mIoU at {far} and more, point accuracy,")
+    print("ECE (all in %), NLL, training minutes")
+    print(f"  {'':<{LABEL}}|{'params':>8}{'mIoU-17':>8}{far + '+':>8}{'acc':>8}{'ECE':>8}{'NLL':>8}{'min':>8}")
+    for key in keys:
+        summary = summaries[key]
+        parameters = {report["parameters"] for report in groups[key].values()}
+        shown = f"{parameters.pop():>8,}" if len(parameters) == 1 else f"{'differ':>8}"
+        print(f"  {rows[key]:<{LABEL}}|{shown}{percent(summary['miou_seen']['mean'])}{percent(summary['far']['mean'])}"
+              f"{percent(summary['accuracy']['mean'])}{percent(summary['ece']['mean'])}"
+              f"{plain(summary['nll']['mean'], digits=4)}{plain(summary['train_minutes']['mean'], digits=1)}")
+    short = {"plain": f"R{runs.HIDDEN}", "wide": f"R{wide}", "neighbourhood": "R+nb"}
+    bins = [f"{b['from_m']:g}" + ("+" if b["to_m"] is None else f"-{b['to_m']:g}") + " m" for b in first["dev"]["range_bins"]]
+    metrics = [*[(label, f"bin/{i}") for i, label in enumerate(bins)], (f"{far} and more", "far"),
+               *[(name, f"iou/{name}") for name in first["dev"]["iou"]]]
+    print("\nmIoU per range bin and IoU per class (%), mean over the seeds; columns: "
+          + ", ".join(f"{short[key]} = {rows[key]}" for key in keys))
+    print(f"  {'':<{LABEL - 16}}" + "".join(f"{short[key]:>8}" for key in keys))
+    for row_label, metric in metrics:
+        print(f"  {row_label:<{LABEL - 16}}" + "".join(
+            percent(summaries[key][metric]["mean"] if metric in summaries[key] else None) for key in keys))
+    return stored_runs == len(control)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", action="store_true", help="only show the stored runs; train nothing")
@@ -201,18 +276,24 @@ def main() -> int:
         if chosen is None:
             return 1
         plan = runs.neighbourhood_runs(*chosen, seeds)
+        control = runs.size_control_runs(chosen[0], chosen[1], seeds)
         missing = [run for run in plan if runs.report_path(run["name"]) not in listing]
+        missing_control = [run for run in control if runs.report_path(run["name"]) not in listing]
         print(f"RQ2, per-point vs neighbourhood (PLAN section 10), around Gate 2 (router lambda_route {chosen[0]:g}, "
               f"tau {chosen[1]:g}; {chosen[2]}): {len(plan)} runs, {len(plan) - len(missing)} in the checkpoint repo, "
               f"{len(missing)} not yet", flush=True)
-        if missing and not args.table:
-            train(missing, listing, Path(folder))
+        print(f"its size control (the per-point router, width {runs.SIZE_CONTROL_HIDDEN}): {len(control)} runs, "
+              f"{len(control) - len(missing_control)} in the checkpoint repo, {len(missing_control)} not yet", flush=True)
+        if (missing or missing_control) and not args.table:
+            train(missing + missing_control, listing, Path(folder))
             listing = router_grid.stored()
         complete = show(listing, chosen, seeds, Path(folder))
+        controlled = show_control(listing, chosen, seeds, Path(folder))
     if args.table:
         return 0
+    complete = complete and controlled
     if not complete:
-        still = [run["name"] for run in plan if runs.report_path(run["name"]) not in listing]
+        still = [run["name"] for run in plan + control if runs.report_path(run["name"]) not in listing]
         print(f"STOP: {len(still)} runs are still missing ({', '.join(still)}). Start the job again.")
     return 0 if complete else 1
 

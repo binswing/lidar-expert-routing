@@ -32,6 +32,9 @@ for the fused prediction, with the input statistics computed at T = 1
 A third RQ2 ablation, per-point vs neighbourhood (scripts/neighbourhood.py trains it):
 --neighbourhood adds the 76 neighbourhood inputs (router/features.py `context`), so the
 router reads 89 inputs; the run is named router-lambda<..>-tau<..>-neighbourhood-seed<..>.
+Its size control (scripts/neighbourhood.py trains it too): --hidden 92 widens both hidden
+layers of the per-point router from 64 to 92, which gives it 10,030 parameters, about the
+10,050 of the neighbourhood router; the run is named router-lambda<..>-tau<..>-hidden92-seed<..>.
 """
 from __future__ import annotations
 
@@ -99,6 +102,9 @@ def main() -> int:
     parser.add_argument("--without", choices=runs.WITHOUT, help="leave this group of inputs out (an RQ2 ablation)")
     parser.add_argument("--unit-temperatures", action="store_true",
                         help="both experts at T = 1 instead of their fitted temperatures (an RQ2 ablation)")
+    parser.add_argument("--hidden", type=int, default=runs.HIDDEN,
+                        help=f"width of both hidden layers (the plan: {runs.HIDDEN}; another width is the size control "
+                             "of the neighbourhood ablation)")
     _fusion_run.add_arguments(parser)
     args = parser.parse_args()
     if args.lambda_route < 0 or args.lambda_balance < 0 or not args.tau > 0 or not 0 <= args.balance_floor <= 1:
@@ -108,6 +114,13 @@ def main() -> int:
     if args.neighbourhood and (args.without or args.unit_temperatures):
         print("STOP: --neighbourhood adds inputs to the router as it is; it is one ablation, not to be combined with "
               "--without or --unit-temperatures")
+        return 1
+    if args.hidden < 1:
+        print("STOP: --hidden must be at least 1")
+        return 1
+    if args.hidden != runs.HIDDEN and (args.neighbourhood or args.without or args.unit_temperatures):
+        print("STOP: --hidden changes only the router's size, as the size control of the neighbourhood ablation; it is not "
+              "to be combined with --neighbourhood, --without or --unit-temperatures")
         return 1
     if args.unit_temperatures and args.temperatures is not None:
         print("STOP: --temperatures has no use with --unit-temperatures, which takes T = 1 for both experts")
@@ -121,8 +134,8 @@ def main() -> int:
     h_floor = args.balance_floor * math.log(len(dumps.EXPERTS))
     recipe = _fusion_run.base_recipe(
         args, setup, "router",
-        model=f"MLP {inputs} -> 64 -> 64 -> 2, ReLU; weights = softmax of its output; last layer starts at zero; "
-              "prediction = sum_k w_k softmax(logp_k / T_k)",
+        model=f"MLP {inputs} -> {args.hidden} -> {args.hidden} -> 2, ReLU; weights = softmax of its output; "
+              "last layer starts at zero; prediction = sum_k w_k softmax(logp_k / T_k)",
         loss="per scan, labelled points only: L_seg (cross-entropy weighted by -ln f_c of router_train, plus Lovasz-Softmax) "
              "+ lambda_route * mean KL(r || w), r_k proportional to q_k(y)^(1/tau), no gradient through r "
              "+ lambda_balance * sum over the range bins of max(0, h_floor - H(mean w in the bin))")
@@ -132,9 +145,11 @@ def main() -> int:
         recipe.update(without=args.without, inputs=[features.NAMES[c] for c in columns])
     if args.unit_temperatures:
         recipe["unit_temperatures"] = True
+    if args.hidden != runs.HIDDEN:   # only for the size control, so that the recipe of every other run stays as it was
+        recipe["hidden"] = args.hidden
     run = args.run or runs.run_name(args.lambda_route, args.tau, args.seed, args.lambda_balance, args.balance_floor,
                                     without=args.without, unit_temperatures=args.unit_temperatures,
-                                    neighbourhood=args.neighbourhood)
+                                    neighbourhood=args.neighbourhood, hidden=args.hidden)
 
     def make_objective(class_weights: torch.Tensor):
         return training.router_objective(class_weights, lambda_route=args.lambda_route, tau=args.tau,
@@ -143,10 +158,13 @@ def main() -> int:
     title = (f"router, lambda_route {args.lambda_route:g}, tau {args.tau:g}, lambda_balance {args.lambda_balance:g}"
              + (f", without the {args.without} inputs ({inputs} inputs)" if columns is not None else "")
              + (", T = 1 for both experts" if args.unit_temperatures else "")
-             + (f", with the {models.CONTEXT_INPUTS} neighbourhood inputs ({inputs} inputs)" if args.neighbourhood else ""))
+             + (f", with the {models.CONTEXT_INPUTS} neighbourhood inputs ({inputs} inputs)" if args.neighbourhood else "")
+             + (f", width {args.hidden} in both hidden layers" if args.hidden != runs.HIDDEN else ""))
+    options = {**({} if columns is None else {"columns": columns}),
+               **({} if args.hidden == runs.HIDDEN else {"hidden": args.hidden})}
     return _fusion_run.execute(args, setup, run=run, method="router", title=title, recipe=recipe,
                                make_objective=make_objective, make_observer=Observer, show_extra=show_routing,
-                               model_options=None if columns is None else {"columns": columns})
+                               model_options=options or None)
 
 
 if __name__ == "__main__":

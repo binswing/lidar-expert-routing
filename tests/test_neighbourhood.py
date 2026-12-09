@@ -1,7 +1,8 @@
 """The RQ2 ablation "per-point vs neighbourhood" (docs/PLAN.md §7, §10; scope of 9 Dec, §16): the 76 neighbourhood
 inputs (router/features.py `context`), the neighbours of every point (router/neighbours.py), the three models with
 those inputs, the points that carry them, their statistics (scripts/fit_neighbourhood_stats.py), the training
-scripts with --neighbourhood, and the job (scripts/neighbourhood.py). Made-up data only."""
+scripts with --neighbourhood, and the job (scripts/neighbourhood.py); and its size control, the per-point router with
+both hidden layers 92 wide (scripts/train_router.py --hidden 92). Made-up data only."""
 from __future__ import annotations
 
 import hashlib
@@ -190,6 +191,32 @@ def test_the_nine_runs_are_the_three_methods_of_gate_2_with_three_seeds_each():
         runs.neighbourhood_runs(1.0, 1.0, "amvnet")
 
 
+def test_the_size_control_is_the_per_point_router_at_about_the_size_of_the_neighbourhood_router():
+    target = models.parameter_count(models.build("router", context=True))
+    wide = models.build("router", hidden=runs.SIZE_CONTROL_HIDDEN)
+    assert runs.HIDDEN == 64 and runs.SIZE_CONTROL_HIDDEN == 92 and target == 10_050
+    assert models.parameter_count(wide) == 10_030 and wide.net[0].in_features == 13
+    assert [layer.out_features for layer in wide.net if isinstance(layer, torch.nn.Linear)] == [92, 92, 2]
+    # 92 is the width whose count is nearest to the neighbourhood router's
+    counts = {h: models.parameter_count(models.build("router", hidden=h)) for h in range(64, 129)}
+    assert min(counts, key=lambda h: abs(counts[h] - target)) == 92 and counts[93] == 10_232
+    assert models.parameter_count(models.build("router")) == counts[64] == 5_186
+    # before training it is still the mean of probabilities at T_k, and it reads only the 13 inputs
+    _, _, points = context_points(seed=2)
+    kept = training.labelled(points)
+    assert torch.equal(wide.read(kept), kept.inputs)
+    assert torch.allclose(wide.log_prob(kept), torch.logsumexp(kept.log_q, dim=1) - np.log(2.0), atol=1e-6)
+    plan = runs.size_control_runs(1.0, 1.0)
+    assert [run["name"] for run in plan] == [f"router-lambda1-tau1-hidden92-seed{seed}" for seed in (0, 1, 2)]
+    assert [run["per_point"] for run in plan] == [f"router-lambda1-tau1-seed{seed}" for seed in (0, 1, 2)]
+    assert [run["neighbourhood"] for run in plan] == [f"router-lambda1-tau1-neighbourhood-seed{seed}" for seed in (0, 1, 2)]
+    assert plan[2]["arguments"] == ["--lambda-route", "1", "--tau", "1", "--seed", "2", "--hidden", "92"]
+    assert {run["script"] for run in plan} == {"router"} and plan[0]["per_point"] in {run["name"] for run in runs.grid()}
+    assert runs.run_name(1.0, 1.0, 0, hidden=64) == "router-lambda1-tau1-seed0"
+    with pytest.raises(ValueError, match="at least 1"):
+        runs.run_name(1.0, 1.0, 0, hidden=0)
+
+
 # ---------------------------------------------------------------------------- the scripts on a made-up world
 
 @pytest.fixture
@@ -323,6 +350,44 @@ def test_a_run_with_the_neighbourhood_inputs_is_named_and_recorded_apart_and_a_p
     assert uploads == []
 
 
+def test_a_run_of_the_size_control_is_the_per_point_router_widened_and_nothing_else(world, monkeypatch, capsys):
+    tmp, names, uploads, common = world
+    assert run(monkeypatch, "router", *ROUTER, *common, "--frames-per-role", 3, "--epochs", 2) == 0
+    capsys.readouterr()
+    assert run(monkeypatch, "router", *ROUTER, *common, "--frames-per-role", 3, "--epochs", 2, "--hidden", 92) == 0
+    out = capsys.readouterr().out
+    folder = tmp / "results" / "router" / "runs"
+    plain = json.loads((folder / "router-lambda1-tau1-seed0" / "report.json").read_text())
+    wide = json.loads((folder / "router-lambda1-tau1-hidden92-seed0" / "report.json").read_text())
+    assert "hidden" not in plain["recipe"] and plain["recipe"]["model"] == MODEL_BEFORE["router"]
+    assert wide["parameters"] == 10_030 and wide["recipe"]["hidden"] == 92
+    assert wide["recipe"]["model"] == MODEL_BEFORE["router"].replace("64 -> 64", "92 -> 92")
+    assert {key: value for key, value in wide["recipe"].items() if key not in ("hidden", "model")} == \
+        {key: value for key, value in plain["recipe"].items() if key != "model"}
+    assert "width 92 in both hidden layers" in out and "neighbours" not in out and out.isascii()
+    # its dev score is that of the stored model, rebuilt at width 92
+    saved = torch.load(folder / "router-lambda1-tau1-hidden92-seed0" / "model.pt", weights_only=False)
+    model = models.build("router", hidden=92)
+    model.load_state_dict(saved["state_dict"])
+    given = training.Standardiser.from_stats(json.loads(Path(common[common.index("--feature-stats") + 1]).read_text()),
+                                             "cpu")
+    evaluator = metrics.Evaluator()
+    for name in names["router_dev"]:
+        frame = data.load_frame(tmp / "dumps", tmp / "data", *splits.parse_frame_id(name))
+        keep = frame.target != metrics.IGNORE
+        prob = training.predict(model, training.labelled(training.points_of(frame, T, given, "cpu")))
+        evaluator.add(frame.target[keep], frame.xyz[keep], prob=prob.numpy())
+    assert evaluator.summary()["miou"] == pytest.approx(wide["dev"]["miou"], abs=1e-6)
+    assert wide["routing"]["points"] == wide["dev"]["points"] == plain["dev"]["points"]
+    # it changes the size only: not with another ablation, and never below 1
+    for extra in (("--neighbourhood",), ("--without", "geometry"), ("--unit-temperatures",)):
+        assert run(monkeypatch, "router", *ROUTER, *common, "--frames-per-role", 3, "--hidden", 92, *extra) == 1
+        assert "not to be combined with --neighbourhood, --without or --unit-temperatures" in capsys.readouterr().out
+    assert run(monkeypatch, "router", *ROUTER, *common, "--frames-per-role", 3, "--hidden", 0) == 1
+    assert "STOP: --hidden must be at least 1" in capsys.readouterr().out
+    assert uploads == []
+
+
 def test_runs_with_the_neighbourhood_inputs_refuse_what_does_not_fit(world, monkeypatch, capsys):
     tmp, names, uploads, common = world
     stats = stats_file(tmp, monkeypatch, capsys, common)
@@ -347,6 +412,13 @@ def test_final_eval_never_takes_a_run_with_the_neighbourhood_inputs(tmp_path):
     torch.save({"state_dict": model.state_dict(), "method": "router", "recipe_sha256": "x"}, tmp_path / "model.pt")
     report = {"recipe_sha256": "x", "recipe": {"method": "router", "neighbourhood": {"neighbours": 15}}}
     method = methods.Method("router-lambda1-tau1-seed0", "router", "router", "router-lambda1-tau1-seed0", None, 0)
+    predictor, refusal = methods.learned(method, tmp_path / "model.pt", report, fusion_world.T, {}, "y",
+                                         fusion_world.SOURCE, "cpu")
+    assert predictor is None and "an ablation of PLAN" in refusal
+    # nor one of its size control
+    torch.save({"state_dict": models.build("router", hidden=92).state_dict(), "method": "router", "recipe_sha256": "x"},
+               tmp_path / "model.pt")
+    report = {"recipe_sha256": "x", "recipe": {"method": "router", "hidden": 92}}
     predictor, refusal = methods.learned(method, tmp_path / "model.pt", report, fusion_world.T, {}, "y",
                                          fusion_world.SOURCE, "cpu")
     assert predictor is None and "an ablation of PLAN" in refusal
@@ -384,8 +456,9 @@ def test_the_job_computes_the_statistics_once_trains_the_runs_and_shows_them_bes
     assert _common.run_masked(neighbourhood.main) == 0
     out = capsys.readouterr().out
     assert [Path(command[1]).name for command in launched] == ["fit_neighbourhood_stats.py", "train_router.py",
-                                                                "train_stacking.py", "train_amvnet.py"]
-    assert launched[0][2:] == []
+                                                                "train_stacking.py", "train_amvnet.py", "train_router.py"]
+    assert launched[0][2:] == [] and launched[4][2:] == runs.size_control_runs(1.0, 1.0, (0,))[0]["arguments"] + [
+        "--max-minutes", "60"]
     stored_stats = repo / files.FEATURE_STATS_CONTEXT
     assert json.loads(stored_stats.read_text())["sample_only"] is False
     plan = runs.neighbourhood_runs(1.0, 1.0, "stacking", (0,))
@@ -406,6 +479,22 @@ def test_the_job_computes_the_statistics_once_trains_the_runs_and_shows_them_bes
         assert params.split("|")[1].split()[0] == f"{stored['parameters']:,}"
     assert "3 runs, 0 in the checkpoint repo, 3 not yet" in out and "3 of 3 runs are in the checkpoint repo" in out
     assert "=== neighbourhood: the statistics are stored as router/feature_stats_neighbourhood.json ===" in out
+    # the size control: stored under its name, and its table compares it with both routers of the same seed
+    assert "its size control (the per-point router, width 92): 1 runs, 0 in the checkpoint repo, 1 not yet" in out
+    wide = json.loads((repo / runs.report_path("router-lambda1-tau1-hidden92-seed0")).read_text())
+    plain = json.loads((repo / runs.report_path("router-lambda1-tau1-seed0")).read_text())
+    nb = json.loads((repo / runs.report_path("router-lambda1-tau1-neighbourhood-seed0")).read_text())
+    assert wide["parameters"] == 10_030 and wide["recipe"]["hidden"] == 92 and wide["sample_only"] is False
+    control = out[out.index("=== RQ2, size control, on router_dev: 1 of 1 runs"):].splitlines()
+    for label, stored in (("per-point, width 64 (Gate 2)", plain), ("per-point, width 92", wide),
+                          ("neighbourhood, width 64", nb)):
+        assert next(line for line in control if line.startswith(f"  {label} ")).split("|")[1] == \
+            f"{100 * stored['dev']['miou']:8.2f} "
+    for label, a, b in (("width 92 minus width 64 (size alone)", wide, plain),
+                        ("neighbourhood minus width 92 (same size)", nb, wide)):
+        row = next(line for line in control if line.startswith(f"  {label} "))
+        assert row.split("|")[1].split()[0] == f"{100 * (a['dev']['miou'] - b['dev']['miou']):+.2f}"
+    assert any(line.startswith("  per-point, width 92 ") and "10,030" in line for line in control)
 
     count = len(uploads)
     monkeypatch.setattr(sys, "argv", ["neighbourhood.py", "--seeds", "0"])
@@ -472,6 +561,26 @@ def test_the_table_compares_each_method_with_its_own_per_point_runs_by_the_rule(
                  and "10,050" in line)
     assert means.split("|")[1].split()[0] == "10,050"
     assert any(line.startswith("  car ") for line in lines) and any(line.startswith("  0-10 m ") for line in lines)
+    # the size control is still missing: its table says so, and the neighbourhood router still shows
+    control = lines[lines.index(next(line for line in lines if line.startswith("=== RQ2, size control"))):]
+    assert control[0].startswith("=== RQ2, size control, on router_dev: 0 of 3 runs")
+    assert next(line for line in control if line.startswith("  per-point, width 92 ")).endswith("not in the checkpoint repo yet")
+    assert next(line for line in control if line.startswith("  width 92 minus width 64")).endswith(
+        "not both in the checkpoint repo yet")
+    for item, value in zip(runs.size_control_runs(1.0, 1.0), (0.6390, 0.6385, 0.6392)):   # +0.03 against 0.07: within
+        made_up(item["name"], value, item["seed"], "router", 10_030)
+    lines = table(monkeypatch, capsys)
+    control = lines[lines.index(next(line for line in lines if line.startswith("=== RQ2, size control"))):]
+    assert control[0].startswith("=== RQ2, size control, on router_dev: 3 of 3 runs")
+    row = next(line for line in control if line.startswith("  per-point, width 92 "))
+    assert row.split("|")[1].split() == ["63.90", "63.85", "63.92"] and row.split("|")[2].split() == ["63.89", "0.07"]
+    for label, (difference, largest, text) in {
+            "width 92 minus width 64 (size alone)": ("+0.03", "0.07", "within the ranges"),
+            "neighbourhood minus width 92 (same size)": ("+0.12", "0.07", "higher")}.items():
+        cells = next(line for line in control if line.startswith(f"  {label} ")).split("|")
+        assert cells[1].split() == [difference, largest] and cells[2].strip() == text, label
+    assert any(line.startswith("  per-point, width 92 ") and "10,030" in line for line in control)
+    assert any(line.startswith("  car ") for line in control)
 
 
 def test_without_the_statistics_no_run_is_started_and_two_failed_runs_in_a_row_stop_the_job(made_up, monkeypatch, capsys):
@@ -484,8 +593,8 @@ def test_without_the_statistics_no_run_is_started_and_two_failed_runs_in_a_row_s
     assert _common.run_masked(neighbourhood.main) == 1
     out = capsys.readouterr().out
     assert [Path(command[1]).name for command in launched] == ["fit_neighbourhood_stats.py"]
-    assert "the statistics FAILED (exit code 1); every run needs them, so nothing is trained" in out
-    assert "STOP: 9 runs are still missing" in out
+    assert "the statistics FAILED (exit code 1); the runs with the neighbourhood inputs need them, so nothing is trained" in out
+    assert "STOP: 12 runs are still missing" in out
     # with the statistics stored, the runs start in order with the job's time limit; two failures in a row stop the job
     (made_up.repo / files.FEATURE_STATS_CONTEXT).write_text("{}")
     launched.clear()
@@ -494,6 +603,26 @@ def test_without_the_statistics_no_run_is_started_and_two_failed_runs_in_a_row_s
     assert [command[2:] for command in launched] == [plan[0]["arguments"] + ["--max-minutes", "60"],
                                                      plan[1]["arguments"] + ["--max-minutes", "60"]]
     assert "2 runs in a row failed, so the job stops here" in out
+    # with only the size control missing, no statistics are computed (it does not use them): its runs start at once
+    (made_up.repo / files.FEATURE_STATS_CONTEXT).unlink()
+    for item in plan:
+        made_up(item["name"], 0.61, item["seed"], item["method"])
+    launched.clear()
+    assert _common.run_masked(neighbourhood.main) == 1
+    out = capsys.readouterr().out
+    control = runs.size_control_runs(1.0, 1.0)
+    assert [command[2:] for command in launched] == [control[0]["arguments"] + ["--max-minutes", "60"],
+                                                     control[1]["arguments"] + ["--max-minutes", "60"]]
+    assert [Path(command[1]).name for command in launched] == ["train_router.py"] * 2
+    assert "statistics" not in out and "STOP: 3 runs are still missing" in out
+    # one run of the size control stored: the job trains the other two and is not done while they fail
+    made_up(control[0]["name"], 0.62, 0, "router", 10_030)
+    launched.clear()
+    assert _common.run_masked(neighbourhood.main) == 1
+    out = capsys.readouterr().out
+    assert [command[2:] for command in launched] == [control[1]["arguments"] + ["--max-minutes", "60"],
+                                                     control[2]["arguments"] + ["--max-minutes", "60"]]
+    assert "STOP: 2 runs are still missing" in out and "size control, on router_dev: 1 of 3 runs" in out
 
 
 def test_the_table_says_what_is_missing_and_the_job_trains_nothing_with_it(made_up, monkeypatch, capsys):
@@ -507,3 +636,6 @@ def test_the_table_says_what_is_missing_and_the_job_trains_nothing_with_it(made_
     assert "not every seed yet" in row and row.endswith("(1 of 3 seeds)")
     assert next(line for line in lines if line.startswith("  stacking (baseline 6), neighbourhood")).endswith(
         "not in the checkpoint repo yet")
+    control = lines[lines.index(next(line for line in lines if line.startswith("=== RQ2, size control"))):]
+    assert control[0].startswith("=== RQ2, size control, on router_dev: 0 of 3 runs")
+    assert next(line for line in control if line.startswith("  neighbourhood, width 64 ")).endswith("(1 of 3 seeds)")

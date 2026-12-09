@@ -23,6 +23,17 @@
 \newcommand{\lr}{\lambda_r}
 \newcommand{\lb}{\lambda_b}
 
+% Float placement: the Results have eleven large floats. LaTeX's defaults let a text page take few of them, so they
+% queued up and were forced out as float-only pages before the Limitations (one with a single table). These limits
+% let text pages hold more and larger floats, and a page of floats only must be at least 80% full.
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+
 \begin{document}
 
 \title{Learning Where to Trust Each Expert:\\Per-Point Routing of Frozen Voxel and Range-Image Networks for LiDAR Semantic Segmentation}

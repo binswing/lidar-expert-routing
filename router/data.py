@@ -26,6 +26,7 @@ class Frame:
     logps: list[np.ndarray]  # per expert in the order of dumps.EXPERTS: float16 (N, 19), as stored
     lost_pixel: np.ndarray   # bool (N,), from the range expert
     neighbours: object = None   # router/neighbours.py: Neighbours, for baseline 7 only; set after reading
+    neighbourhood: object = None   # int32 (N, 15): every point's nearest other points, for the neighbourhood ablation only
 
     @property
     def name(self) -> str:

@@ -16,6 +16,14 @@ dev_frame_confusions.npy) and uploaded to the private checkpoint repo under
 router/runs/<run>/. A run that is already there with the same recipe is reported,
 not trained again; the same name with another recipe is refused. With
 --frames-per-role both splits are sampled: a test of the pipeline, never uploaded.
+
+With --neighbourhood (the RQ2 ablation "per-point vs neighbourhood", PLAN §7, §10) the
+model also reads the 76 neighbourhood inputs of every point (router/features.py
+`context`), standardised with router/feature_stats_neighbourhood.json
+(scripts/fit_neighbourhood_stats.py). The 15 nearest neighbours of every point of the
+training scans are found once, before training, with many threads, and kept in memory
+as int32 (about 21 GB for router_train); those of the dev scans are found while they
+are read. The recipe of a run without --neighbourhood is exactly what it was before.
 """
 from __future__ import annotations
 
@@ -61,6 +69,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-upload", action="store_true", help="keep the run on the local disk only")
     parser.add_argument("--force", action="store_true", help="train again even if the run is in the checkpoint repo")
     parser.add_argument("--workers", type=int, default=8, help="parallel readers of the per-frame files")
+    parser.add_argument("--neighbourhood", action="store_true",
+                        help="add the 76 neighbourhood inputs (the RQ2 ablation per-point vs neighbourhood)")
+    parser.add_argument("--neighbourhood-stats", type=Path, metavar="FILE",
+                        help="default: results/router/feature_stats_neighbourhood.json, fetched from the checkpoint repo")
 
 
 def fitted_file(given: Path | None, name_in_repo: str) -> Path:
@@ -107,6 +119,8 @@ class Setup:
     temperatures: dict    # per expert: T_k
     stats: dict           # the statistics of the inputs on router_train
     stats_file: Path
+    context_stats: dict | None = None   # the neighbourhood ablation: the statistics of its 76 inputs on router_train
+    context_file: Path | None = None
 
 
 def prepare(args: argparse.Namespace, unit_temperatures: bool = False) -> Setup | None:
@@ -139,14 +153,20 @@ def prepare(args: argparse.Namespace, unit_temperatures: bool = False) -> Setup 
     stats = None
     if refusal is None:
         stats, refusal = files.read_feature_stats(stats_file, sources, temperatures, features.NAMES)
+    context_file = context_stats = None
+    if refusal is None and getattr(args, "neighbourhood", False):
+        context_file = fitted_file(args.neighbourhood_stats, files.FEATURE_STATS_CONTEXT)
+        context_stats, refusal = files.read_context_stats(context_file, sources, temperatures, features.CONTEXT_NAMES,
+                                                          neighbours.K)
     if refusal is None and not sample:
-        for path in (path for path in (temperature_file, stats_file) if path is not None):
+        for path in (path for path in (temperature_file, stats_file, context_file) if path is not None):
             if json.loads(path.read_text(encoding="utf-8")).get("sample_only"):
                 refusal = f"{path} was fitted on a sample of router_train; a real run needs the real file"
     if refusal:
         print("STOP: " + refusal)
         return None
-    return Setup(train_frames, dev_frames, sample, not (args.no_upload or sample), sources, temperatures, stats, stats_file)
+    return Setup(train_frames, dev_frames, sample, not (args.no_upload or sample), sources, temperatures, stats, stats_file,
+                 context_stats, context_file)
 
 
 def base_recipe(args: argparse.Namespace, setup: Setup, method: str, model: str, loss: str) -> dict:
@@ -160,7 +180,11 @@ def base_recipe(args: argparse.Namespace, setup: Setup, method: str, model: str,
         "temperatures": setup.temperatures,
         "expert_checkpoints": {e: setup.sources[e].get("checkpoint_sha256") for e in dumps.EXPERTS},
         "feature_stats_sha256": hashlib.sha256(setup.stats_file.read_bytes()).hexdigest(),
-    }
+    } | ({} if setup.context_stats is None else {"neighbourhood": {   # only in the ablation: other recipes stay as they were
+        "inputs": list(features.CONTEXT_NAMES), "neighbours": neighbours.K,
+        "what": "per expert, the mean and the largest q_k(c) at T_k over the point's 15 nearest other points of the "
+                "scan, labelled or not; standardised with the statistics of router_train",
+        "stats_sha256": hashlib.sha256(setup.context_file.read_bytes()).hexdigest()}})
 
 
 def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, title: str, recipe: dict,
@@ -203,21 +227,40 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     scale = [setup.temperatures[expert] for expert in dumps.EXPERTS]
-    standardiser = training.Standardiser.from_stats(setup.stats, device)
+    context = setup.context_stats is not None
+    standardiser = training.Standardiser.from_stats(setup.stats, device, setup.context_stats)
     weights = torch.tensor(class_weights.log_weights(TRAIN_ROLE), dtype=torch.float32, device=device)
 
     found: dict[str, neighbours.Neighbours] = {}   # baseline 7: the neighbours of every training scan, found once
+    around: dict[str, np.ndarray] = {}            # the neighbourhood ablation: every point's neighbours, found once
 
     def load(name: str) -> data.Frame:
         frame = data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name))
-        if with_neighbours:
+        if context:
+            frame.neighbourhood = around[name] if name in around else neighbours.every_point(frame.xyz)
+            if with_neighbours:   # baseline 7's own neighbours, the same as those it finds without the ablation
+                frame.neighbours = neighbours.disputed_among(frame.neighbourhood, frame.logps, scale)
+        elif with_neighbours:
             frame.neighbours = found.get(name) or neighbours.of_frame(frame.xyz, frame.logps, scale)
         return frame
 
     def to_points(frame: data.Frame) -> training.Points:
         return training.points_of(frame, scale, standardiser, device)
 
-    if with_neighbours:
+    if context:
+        # every scan is read 20 times in training; the neighbours of its points are found once, with many threads
+        started = time.time()
+
+        def search_all(name: str) -> tuple[str, np.ndarray]:
+            frame = data.load_frame(args.dumps, args.data_root, *splits.parse_frame_id(name))
+            return name, neighbours.every_point(frame.xyz)
+
+        with ThreadPoolExecutor(max_workers=max(1, 2 * args.workers)) as pool:
+            around.update(pool.map(search_all, train_frames))
+        print(f"the {neighbours.K} nearest neighbours of every point of the {len(train_frames)} training scans found in "
+              f"{time.time() - started:.0f} s: {sum(len(index) for index in around.values()):,} points, "
+              f"{sum(index.nbytes for index in around.values()) / 2**30:.2f} GiB kept", flush=True)
+    elif with_neighbours:
         # every scan is read 20 times in training; its neighbours are found once, with many threads, and kept as int32
         started = time.time()
 
@@ -234,7 +277,7 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
               f"{sum(item.rows.nbytes + item.index.nbytes for item in found.values()) / 2**30:.2f} GiB kept", flush=True)
 
     torch.manual_seed(args.seed)
-    model = models.build(method, **(model_options or {})).to(device)
+    model = models.build(method, context=context, **(model_options or {})).to(device)
     parameters = models.parameter_count(model)
     print(f"model: {parameters:,} parameters, on {device}", flush=True)
     started = time.time()

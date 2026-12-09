@@ -34,12 +34,16 @@ LOSS_PARTS = ("loss", "cross_entropy", "lovasz", "route", "balance")   # in the 
 # the RQ2 ablations (PLAN §10; choices agreed on 18 Nov, §16)
 WITHOUT = ("geometry", "uncertainty")   # groups of router inputs that can be left out (router/features.py INPUT_GROUPS)
 TAU_SWEEP = (0.1, 0.5, 2.0, 4.0)        # beside the grid's 0.25 and 1
+# the RQ2 ablation "per-point vs neighbourhood" (PLAN §7; scope fixed on 9 Dec, §16): these three methods, each with
+# the 76 neighbourhood inputs added, against their stored per-point runs
+NEIGHBOURHOOD_SCRIPTS = {"router": "train_router.py", "stacking": "train_stacking.py", "amvnet": "train_amvnet.py"}
 
 
 def run_name(lambda_route: float, tau: float, seed: int, lambda_balance: float = LAMBDA_BALANCE,
-             balance_floor: float = BALANCE_FLOOR, without: str | None = None, unit_temperatures: bool = False) -> str:
+             balance_floor: float = BALANCE_FLOOR, without: str | None = None, unit_temperatures: bool = False,
+             neighbourhood: bool = False) -> str:
     """The name of a router run. lambda_balance and the floor appear only when they are not the plan's defaults;
-    a group of inputs left out and T = 1 only when an ablation asks for them."""
+    a group of inputs left out, T = 1 and the neighbourhood inputs only when an ablation asks for them."""
     if without is not None and without not in WITHOUT:
         raise ValueError(f"unknown group of inputs '{without}'; expected one of {WITHOUT}")
     return (f"router-lambda{lambda_route:g}-tau{tau:g}"
@@ -47,7 +51,40 @@ def run_name(lambda_route: float, tau: float, seed: int, lambda_balance: float =
             + (f"-floor{balance_floor:g}" if balance_floor != BALANCE_FLOOR else "")
             + (f"-without-{without}" if without else "")
             + ("-temperature1" if unit_temperatures else "")
+            + ("-neighbourhood" if neighbourhood else "")
             + f"-seed{seed}")
+
+
+def learned_name(method: str, seed: int, neighbourhood: bool = False) -> str:
+    """The name of a run of a learned baseline (stacking, stacking_residual, amvnet)."""
+    return f"{method}{'-neighbourhood' if neighbourhood else ''}-seed{seed}"
+
+
+def neighbourhood_runs(lambda_route: float, tau: float, stacking: str, seeds: tuple[int, ...] = SEEDS) -> list[dict]:
+    """The runs of the ablation "per-point vs neighbourhood" around the choices of Gate 2, in the order they are
+    trained: the three methods with the first seed, then the next seed.
+
+    Each entry: "method" ("router", the stacking variant of Gate 2, "amvnet"), "label", "script" (a key of
+    NEIGHBOURHOOD_SCRIPTS), "seed", "name", "arguments" (its command line, without the script) and "per_point"
+    (the name of the stored run it is compared with: the same method and seed without the neighbourhood inputs).
+    """
+    if stacking not in STACKING:
+        raise ValueError(f"unknown stacking variant '{stacking}'; expected one of {sorted(STACKING)}")
+    out = []
+    for seed in seeds:
+        out.append({"method": "router", "label": f"router (lambda_route {lambda_route:g}, tau {tau:g})", "script": "router",
+                    "seed": seed, "name": run_name(lambda_route, tau, seed, neighbourhood=True),
+                    "arguments": ["--lambda-route", f"{lambda_route:g}", "--tau", f"{tau:g}", "--seed", str(seed),
+                                  "--neighbourhood"],
+                    "per_point": run_name(lambda_route, tau, seed)})
+        out.append({"method": stacking, "label": f"{stacking} ({STACKING[stacking]})", "script": "stacking", "seed": seed,
+                    "name": learned_name(stacking, seed, neighbourhood=True),
+                    "arguments": ["--method", stacking, "--seed", str(seed), "--neighbourhood"],
+                    "per_point": learned_name(stacking, seed)})
+        out.append({"method": "amvnet", "label": f"amvnet ({LEARNED['amvnet']})", "script": "amvnet", "seed": seed,
+                    "name": learned_name("amvnet", seed, neighbourhood=True),
+                    "arguments": ["--seed", str(seed), "--neighbourhood"], "per_point": learned_name("amvnet", seed)})
+    return out
 
 
 def report_path(name: str) -> str:

@@ -24,6 +24,12 @@ outputs class scores of its own:
 
 Its last layer starts at zero, so before training w = 1/2 for both experts and the
 router is exactly the mean of probabilities at the temperatures.
+
+The neighbourhood ablation (RQ2, PLAN §7): built with context=True, each of the three
+models also reads the 76 neighbourhood inputs of a point (router/features.py
+`context`), appended to what it reads otherwise: the router 13 + 76 = 89 inputs,
+stacking 51 + 76 = 127, baseline 7's head 42 + 76 = 118 inputs of the point itself.
+Without context=True a model never reads them, even when the points carry them.
 """
 from __future__ import annotations
 
@@ -38,12 +44,23 @@ STACKING_METHODS = ("stacking", "stacking_residual")
 METHODS = (*STACKING_METHODS, "router", "amvnet")
 HEAD_POINT_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + 4       # both q_k, xyz / 10 m, intensity: 42
 HEAD_NEIGHBOUR_INPUTS = len(dumps.EXPERTS) * dumps.NUM_CLASSES + 3   # both q_k of the neighbour, its offset in m: 41
+CONTEXT_INPUTS = len(features.CONTEXT_NAMES)   # the neighbourhood ablation: 76
+
+
+def with_context(base: torch.Tensor, points) -> torch.Tensor:
+    """`base` with the points' neighbourhood inputs appended as columns; refuses points that do not carry them."""
+    if points.context is None:
+        raise ValueError("this model reads the neighbourhood inputs: build the points with the neighbours of every point")
+    return torch.cat([base, points.context], dim=1)
 
 
 class Stacking(nn.Module):
-    def __init__(self, residual: bool, inputs: int = STACKING_INPUTS, hidden: int = 128, classes: int = dumps.NUM_CLASSES):
+    def __init__(self, residual: bool, inputs: int = STACKING_INPUTS, hidden: int = 128, classes: int = dumps.NUM_CLASSES,
+                 context: bool = False):
         super().__init__()
-        self.residual = residual
+        self.residual, self.context = residual, context
+        if context:
+            inputs += CONTEXT_INPUTS
         self.net = nn.Sequential(nn.Linear(inputs, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU(),
                                  nn.Linear(hidden, classes))
         if residual:
@@ -59,16 +76,22 @@ class Stacking(nn.Module):
 
     def log_prob(self, points) -> torch.Tensor:
         """ln p for the points of a scan (router/training.py: Points)."""
-        return self(points.x, points.base)
+        return self(with_context(points.x, points) if self.context else points.x, points.base)
 
 
 class Router(nn.Module):
     """`columns`, if given, are the indices of the 13 router inputs this router reads (an ablation of PLAN §10,
-    RQ2); it is still handed all 13 and picks those columns itself. Without `columns` it reads all of them."""
+    RQ2); it is still handed all 13 and picks those columns itself. Without `columns` it reads all of them.
+    With `context` it also reads the 76 neighbourhood inputs (another ablation of RQ2; not with `columns`)."""
 
     def __init__(self, inputs: int = len(features.NAMES), hidden: int = 64, experts: int = len(dumps.EXPERTS),
-                 columns: list[int] | None = None):
+                 columns: list[int] | None = None, context: bool = False):
         super().__init__()
+        if context and columns is not None:
+            raise ValueError("the neighbourhood inputs are added to all 13 router inputs, not to a part of them")
+        self.context = context
+        if context:
+            inputs += CONTEXT_INPUTS
         self.columns = None if columns is None else [int(c) for c in columns]
         if self.columns is not None:
             if not self.columns or len(set(self.columns)) != len(self.columns) or not all(
@@ -80,8 +103,13 @@ class Router(nn.Module):
         nn.init.zeros_(self.net[-1].weight)
         nn.init.zeros_(self.net[-1].bias)
 
+    def read(self, points) -> torch.Tensor:
+        """What this router reads for the points of a scan: the 13 standardised inputs, and the 76 neighbourhood
+        inputs after them if it was built with `context`."""
+        return with_context(points.inputs, points) if self.context else points.inputs
+
     def log_weights(self, s: torch.Tensor) -> torch.Tensor:
-        """ln w, (N, experts). `s` is (N, 13), the standardised router inputs."""
+        """ln w, (N, experts). `s` is what `read` gives: (N, 13) the standardised router inputs, (N, 89) with context."""
         if self.columns is not None:
             s = s[:, self.columns]
         return torch.log_softmax(self.net(s), dim=1)
@@ -96,7 +124,7 @@ class Router(nn.Module):
 
     def log_prob(self, points) -> torch.Tensor:
         """ln p for the points of a scan (router/training.py: Points)."""
-        return self(points.inputs, points.log_q)
+        return self(self.read(points), points.log_q)
 
 
 class AMVNetHead(nn.Module):
@@ -110,13 +138,14 @@ class AMVNetHead(nn.Module):
     into 19 class scores.
     """
 
-    def __init__(self, hidden: int = 64, classes: int = dumps.NUM_CLASSES):
+    def __init__(self, hidden: int = 64, classes: int = dumps.NUM_CLASSES, context: bool = False):
         super().__init__()
+        self.context = context
         self.shared = nn.Sequential(nn.Linear(HEAD_NEIGHBOUR_INPUTS, hidden), nn.ReLU(), nn.Linear(hidden, hidden), nn.ReLU())
-        self.fc = nn.Linear(HEAD_POINT_INPUTS + hidden, classes)
+        self.fc = nn.Linear(HEAD_POINT_INPUTS + (CONTEXT_INPUTS if context else 0) + hidden, classes)
 
     def head(self, point_input: torch.Tensor, neighbour_input: torch.Tensor) -> torch.Tensor:
-        """ln p of the disputed points, (H, classes), from (H, 42) and (H, k, 41)."""
+        """ln p of the disputed points, (H, classes), from (H, 42) (118 with context) and (H, k, 41)."""
         pooled = self.shared(neighbour_input).max(dim=1).values
         return torch.log_softmax(self.fc(torch.cat([point_input, pooled], dim=1)), dim=1)
 
@@ -126,22 +155,28 @@ class AMVNetHead(nn.Module):
             raise ValueError("baseline 7 needs the disputed points and their neighbours: build the points with them")
         out = torch.log_softmax(points.base, dim=1)
         if len(points.head_input):
+            point_input = points.head_input
+            if self.context:
+                if points.context is None:
+                    with_context(point_input, points)   # refuses
+                point_input = torch.cat([point_input, points.context[points.head]], dim=1)
             out = out.clone()
-            out[points.head] = self.head(points.head_input, points.neighbour_input)
+            out[points.head] = self.head(point_input, points.neighbour_input)
         return out
 
 
-def build(method: str, **options) -> nn.Module:
-    """The model of a method. `options` go to the router only (its `columns`); the other methods take none."""
+def build(method: str, context: bool = False, **options) -> nn.Module:
+    """The model of a method. `context` adds the 76 neighbourhood inputs (the neighbourhood ablation, any method);
+    `options` go to the router only (its `columns`); the other methods take none."""
     if method not in METHODS:
         raise ValueError(f"unknown method '{method}'; expected one of {METHODS}")
     if method == "router":
-        return Router(**options)
+        return Router(context=context, **options)
     if options:
         raise ValueError(f"{method} takes no options, got {sorted(options)}")
     if method == "amvnet":
-        return AMVNetHead()
-    return Stacking(residual=method == "stacking_residual")
+        return AMVNetHead(context=context)
+    return Stacking(residual=method == "stacking_residual", context=context)
 
 
 def parameter_count(model: nn.Module) -> int:

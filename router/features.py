@@ -17,6 +17,13 @@ inputs they are standardised with the mean and standard deviation of router_trai
 
 The stacking baselines also read the 38 values ln q_k(c) themselves (`log_q_table`).
 They are standardised the same way, each with its own mean and standard deviation.
+
+The neighbourhood ablation (RQ2, PLAN §7 and §10, decided 17 Nov) adds 76 inputs per
+point (`context`, in the order of CONTEXT_NAMES): for each expert, the mean and the
+largest value of q_k(c) over the point's 15 nearest other points of the scan (labelled
+or not; router/neighbours.py), for each class c. They are standardised with their own
+statistics of router_train (scripts/fit_neighbourhood_stats.py). The router, stacking
+(baseline 6) and baseline 7 get them only in that ablation.
 """
 from __future__ import annotations
 
@@ -35,6 +42,9 @@ INPUT_GROUPS = {
     "geometry": ("range_m", "elevation_rad", "intensity", "log_density"),
 }
 _VOXEL_OFFSET, _VOXEL_SPAN = 1 << 20, 1 << 21   # voxel indices are shifted to 0.._VOXEL_SPAN-1 before they are combined
+CONTEXT_KINDS = ("mean", "max")   # over the neighbours of a point (the neighbourhood ablation)
+CONTEXT_NAMES = tuple(f"{expert}_neighbours_{kind}_q{c:02d}" for expert in dumps.EXPERTS for kind in CONTEXT_KINDS
+                      for c in range(dumps.NUM_CLASSES))
 
 
 def columns_without(group: str) -> list[int]:
@@ -103,6 +113,28 @@ def range_bin(xyz: torch.Tensor, edges: list[float]) -> torch.Tensor:
     distance = torch.sqrt((xyz.to(torch.float64) ** 2).sum(dim=1))
     inner = torch.tensor(list(edges[1:-1]), dtype=torch.float64, device=xyz.device)
     return torch.bucketize(distance, inner, right=True)
+
+
+def context(log_q: list[torch.Tensor], index: torch.Tensor) -> torch.Tensor:
+    """The 76 neighbourhood inputs of every point, float32 (N, 76) in the order of CONTEXT_NAMES, not standardised.
+
+    `log_q` holds ln q_k of every point for the two experts (see `tempered`); row i of `index` (N, k) holds the
+    indices of point i's neighbours (router/neighbours.py `every_point`). Per expert: the mean over the neighbours
+    of q_k(c), then the largest q_k(c) among them, for each class c.
+    """
+    if len(log_q) != len(dumps.EXPERTS):
+        raise ValueError(f"the neighbourhood inputs are defined for {len(dumps.EXPERTS)} experts, got {len(log_q)}")
+    n = len(index)
+    if index.ndim != 2 or any(q.shape[0] != n for q in log_q):
+        raise ValueError("the experts' outputs and the neighbours must describe the same points")
+    if n and (int(index.min()) < 0 or int(index.max()) >= n):
+        raise ValueError("a neighbour index points outside the scan")
+    index = index.to(torch.int64)
+    columns = []
+    for q in log_q:
+        around = torch.exp(q.to(torch.float32))[index]       # (N, k, C)
+        columns += [around.mean(dim=1), around.amax(dim=1)]
+    return torch.cat(columns, dim=1)
 
 
 def log_q_table(log_q: list[torch.Tensor]) -> torch.Tensor:

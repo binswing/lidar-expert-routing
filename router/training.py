@@ -30,17 +30,23 @@ def range_edges() -> tuple[float, ...]:
 
 @dataclass
 class Standardiser:
-    """The means and standard deviations of router_train (scripts/fit_feature_stats.py), ready for a device."""
+    """The means and standard deviations of router_train (scripts/fit_feature_stats.py), ready for a device.
+    The neighbourhood ablation adds those of its 76 inputs (scripts/fit_neighbourhood_stats.py)."""
     inputs_mean: torch.Tensor
     inputs_std: torch.Tensor
     log_q_mean: torch.Tensor
     log_q_std: torch.Tensor
+    context_mean: torch.Tensor | None = None
+    context_std: torch.Tensor | None = None
 
     @classmethod
-    def from_stats(cls, stats: dict, device: str) -> "Standardiser":
+    def from_stats(cls, stats: dict, device: str, context_stats: dict | None = None) -> "Standardiser":
         def tensor(values):
             return torch.tensor(values, dtype=torch.float32, device=device)
-        return cls(tensor(stats["mean"]), tensor(stats["std"]), tensor(stats["log_q"]["mean"]), tensor(stats["log_q"]["std"]))
+        out = cls(tensor(stats["mean"]), tensor(stats["std"]), tensor(stats["log_q"]["mean"]), tensor(stats["log_q"]["std"]))
+        if context_stats is not None:
+            out.context_mean, out.context_std = tensor(context_stats["mean"]), tensor(context_stats["std"])
+        return out
 
 
 @dataclass
@@ -55,6 +61,8 @@ class Points:
     head: torch.Tensor | None = None             # (N,) bool
     head_input: torch.Tensor | None = None       # (H, 42) both q_k, xyz / 10 m, intensity
     neighbour_input: torch.Tensor | None = None  # (H, k, 41) both q_k of each neighbour, its offset from the point in m
+    # the neighbourhood ablation only: the 76 standardised neighbourhood inputs (router/features.py `context`)
+    context: torch.Tensor | None = None          # (N, 76)
 
     @property
     def inputs(self) -> torch.Tensor:
@@ -73,6 +81,12 @@ def points_of(frame: data.Frame, temperatures: list[float], standardiser: Standa
     target = torch.from_numpy(frame.target.astype(np.int64)).to(device)
     points = Points(x, torch.stack(log_q).mean(dim=0), target, torch.stack(log_q, dim=1),
                     features.range_bin(xyz, list(range_edges())))
+    if frame.neighbourhood is not None:
+        if standardiser.context_mean is None:
+            raise ValueError("the neighbourhood inputs need their statistics (scripts/fit_neighbourhood_stats.py)")
+        index = torch.from_numpy(np.asarray(frame.neighbourhood)).to(device)
+        points.context = features.standardise(features.context(log_q, index), standardiser.context_mean,
+                                              standardiser.context_std)
     if frame.neighbours is not None:
         add_head_inputs(points, frame.neighbours, xyz, torch.from_numpy(frame.intensity).to(device))
     return points
@@ -99,7 +113,8 @@ def labelled(points: Points, ignore: int = 255) -> Points:
     keep = points.target != ignore
     out = Points(points.x[keep], points.base[keep], points.target[keep],
                  None if points.log_q is None else points.log_q[keep],
-                 None if points.range_bin is None else points.range_bin[keep])
+                 None if points.range_bin is None else points.range_bin[keep],
+                 context=None if points.context is None else points.context[keep])
     if points.head is not None:
         among_head = keep[points.head]          # the disputed points that are labelled, in the order of the points
         out.head, out.head_input, out.neighbour_input = (points.head[keep], points.head_input[among_head],
@@ -123,7 +138,7 @@ def router_objective(class_weights: torch.Tensor, *, lambda_route: float, tau: f
     bins = len(range_edges()) - 1 if bins is None else bins
 
     def objective(model, points: Points):
-        log_w = model.log_weights(points.inputs)
+        log_w = model.log_weights(model.read(points))
         loss, parts = losses.segmentation_loss(model.mix(log_w, points.log_q), points.target, class_weights)
         route = losses.routing_loss(log_w, points.log_q, points.target, tau)
         balance = losses.balance_loss(log_w, points.range_bin, bins, h_floor)

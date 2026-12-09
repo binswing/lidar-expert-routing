@@ -3,6 +3,7 @@
     router/temperatures.json     one temperature per expert        scripts/fit_temperatures.py
     router/feature_stats.json    mean and std of every router input scripts/fit_feature_stats.py
     router/feature_stats_t1.json the same at T = 1 for both experts   scripts/fit_feature_stats.py --unit-temperatures
+    router/feature_stats_neighbourhood.json  the same for the 76 neighbourhood inputs   scripts/fit_neighbourhood_stats.py
     router/weights.json          the weights of baselines 4 and 5   scripts/fit_weights.py
 
 The names are paths inside the private checkpoint repo and under results/. Each
@@ -20,6 +21,7 @@ from protocol import dumps
 TEMPERATURES = "router/temperatures.json"
 FEATURE_STATS = "router/feature_stats.json"
 FEATURE_STATS_UNIT = "router/feature_stats_t1.json"   # for the RQ2 ablation "T_k = 1" (PLAN §10)
+FEATURE_STATS_CONTEXT = "router/feature_stats_neighbourhood.json"   # for the RQ2 ablation "per-point vs neighbourhood"
 WEIGHTS = "router/weights.json"
 
 
@@ -68,6 +70,27 @@ def read_feature_stats(path: Path, sources: dict, temperatures: dict, names: lis
         return None, f"{path} describes the inputs {stats['features']}, the code computes {list(names)}"
     for expert in dumps.EXPERTS:
         refusal = _other_checkpoint("input statistics", path, expert, stats["sources"].get(expert, {}), sources)
+        if refusal:
+            return None, refusal
+    if stats["temperatures"] != {expert: temperatures[expert] for expert in dumps.EXPERTS}:
+        return None, (f"{path} was computed at the temperatures {stats['temperatures']}, "
+                      f"the ones in use are {temperatures}")
+    return stats, None
+
+
+def read_context_stats(path: Path, sources: dict, temperatures: dict, names: list[str], k: int) -> tuple[dict | None, str | None]:
+    """(the content of a file of scripts/fit_neighbourhood_stats.py, None), or (None, why it cannot be used).
+
+    The statistics hold for one list of neighbourhood inputs over k neighbours, computed from the outputs of one
+    pair of checkpoints at one pair of temperatures; all of them must be the ones in use.
+    """
+    stats = json.loads(Path(path).read_text(encoding="utf-8"))
+    if stats.get("features") != list(names):
+        return None, f"{path} does not describe the {len(names)} neighbourhood inputs the code computes"
+    if stats.get("neighbours") != k:
+        return None, f"{path} was computed over {stats.get('neighbours')} neighbours, the code uses {k}"
+    for expert in dumps.EXPERTS:
+        refusal = _other_checkpoint("neighbourhood statistics", path, expert, stats["sources"].get(expert, {}), sources)
         if refusal:
             return None, refusal
     if stats["temperatures"] != {expert: temperatures[expert] for expert in dumps.EXPERTS}:

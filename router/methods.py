@@ -131,7 +131,7 @@ def learned(method: Method, model_file: Path, report: dict, temperatures: dict, 
         return None, f"{method.name}: model.pt and report.json belong to different recipes"
     if saved.get("method") != method.family or recipe.get("method") != method.family:
         return None, f"{method.name}: the stored run is of method {saved.get('method')}, expected {method.family}"
-    if recipe.get("without") or recipe.get("unit_temperatures"):
+    if recipe.get("without") or recipe.get("unit_temperatures") or recipe.get("neighbourhood"):
         return None, f"{method.name}: an ablation of PLAN §10, not a method of §8"
     if recipe.get("temperatures") != {expert: temperatures[expert] for expert in dumps.EXPERTS}:
         return None, f"{method.name} was trained at the temperatures {recipe.get('temperatures')}, the ones in use are {temperatures}"

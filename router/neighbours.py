@@ -9,7 +9,10 @@ Two experts agree on a point when the cosine similarity of their distributions
 The neighbours are the 15 points of the same scan, labelled or not, that are
 closest to the point in 3D, the point itself left out; they are found with a k-d
 tree on the CPU (scipy), which runs in the threads that read the scans, beside the
-GPU. The same code will serve the neighbourhood ablation (PLAN §7). Needs no torch.
+GPU. The same search serves the neighbourhood ablation (PLAN §7): there every point of
+a scan gets its 15 neighbours (`every_point`), and baseline 7 takes its disputed
+points' rows from those (`disputed_among`), which gives exactly what `of_frame` finds.
+Needs no torch.
 """
 from __future__ import annotations
 
@@ -69,3 +72,18 @@ def of_frame(xyz: np.ndarray, logps: list[np.ndarray], temperatures: list[float]
     probs = [probabilities(logp, t) for logp, t in zip(logps, temperatures)]
     rows = np.flatnonzero(disputed(probs, threshold)).astype(np.int64)
     return Neighbours(rows, nearest(xyz, rows, k))
+
+
+def every_point(xyz: np.ndarray, k: int = K) -> np.ndarray:
+    """(N, k) int32: the k nearest other points of every point of a scan, nearest first (the neighbourhood ablation)."""
+    return nearest(xyz, np.arange(len(xyz), dtype=np.int64), k).astype(np.int32)
+
+
+def disputed_among(index: np.ndarray, logps: list[np.ndarray], temperatures: list[float],
+                   threshold: float = AGREEMENT) -> Neighbours:
+    """Baseline 7's disputed points and their neighbours, taken from the neighbours of every point (`every_point`)."""
+    probs = [probabilities(logp, t) for logp, t in zip(logps, temperatures)]
+    rows = np.flatnonzero(disputed(probs, threshold)).astype(np.int64)
+    if len(index) != len(probs[0]):
+        raise ValueError(f"the neighbours describe {len(index)} points, the experts' outputs {len(probs[0])}")
+    return Neighbours(rows, np.asarray(index, dtype=np.int64)[rows])

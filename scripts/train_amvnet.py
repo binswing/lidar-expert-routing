@@ -16,6 +16,11 @@ stored in the checkpoint repo under router/runs/amvnet-seed<seed>/ and reported
 from there when the script is called again. Besides the scores, a run reports how
 many points were disputed and how often the head and the geometric mean are right
 on them.
+
+With --neighbourhood (the RQ2 ablation per-point vs neighbourhood, scripts/neighbourhood.py)
+the head also reads the 76 neighbourhood inputs of the disputed point, 118 inputs of the
+point itself, and the run is named amvnet-neighbourhood-seed<seed>. Its disputed points
+and their neighbours are the same as without it.
 """
 from __future__ import annotations
 
@@ -27,7 +32,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from router import neighbours, training  # noqa: E402
+from router import models, neighbours, runs, training  # noqa: E402
 from scripts import _fusion_run  # noqa: E402
 from scripts._common import run_masked  # noqa: E402
 
@@ -72,17 +77,21 @@ def main() -> int:
     setup = _fusion_run.prepare(args)
     if setup is None:
         return 1
+    point_inputs = (f"the point's 42 inputs (both q_k, xyz / {training.XYZ_SCALE:g} m, intensity)" if not args.neighbourhood
+                    else f"the point's {models.HEAD_POINT_INPUTS + models.CONTEXT_INPUTS} inputs (both q_k, "
+                         f"xyz / {training.XYZ_SCALE:g} m, intensity, the {models.CONTEXT_INPUTS} neighbourhood inputs)")
     recipe = _fusion_run.base_recipe(
         args, setup, "amvnet",
         model=(f"agreeing points: softmax(mean_k ln q_k); disputed points (cosine similarity of q_1 and q_2 below "
                f"{neighbours.AGREEMENT}): shared MLP 41 -> 64 -> 64, ReLU, over the {neighbours.K} nearest other points "
-               "of the scan (both q_k, offset in m), max-pool, then one linear layer from the point's 42 inputs (both q_k, "
-               f"xyz / {training.XYZ_SCALE:g} m, intensity) and the pooled 64 to 19"),
+               f"of the scan (both q_k, offset in m), max-pool, then one linear layer from {point_inputs} and the pooled "
+               "64 to 19"),
         loss=("per scan: cross-entropy weighted by -ln f_c of router_train, plus Lovasz-Softmax; labelled points only; "
               "on the whole prediction, so only the disputed points carry a gradient"))
     recipe.update(agreement=neighbours.AGREEMENT, neighbours=neighbours.K, xyz_scale_m=training.XYZ_SCALE)
-    return _fusion_run.execute(args, setup, run=args.run or f"amvnet-seed{args.seed}", method="amvnet",
-                               title="amvnet (baseline 7)", recipe=recipe, make_objective=training.segmentation_objective,
+    title = "amvnet (baseline 7)" + (f", with the {models.CONTEXT_INPUTS} neighbourhood inputs" if args.neighbourhood else "")
+    return _fusion_run.execute(args, setup, run=args.run or runs.learned_name("amvnet", args.seed, args.neighbourhood),
+                               method="amvnet", title=title, recipe=recipe, make_objective=training.segmentation_objective,
                                make_observer=Observer, show_extra=show_disputed, with_neighbours=True)
 
 

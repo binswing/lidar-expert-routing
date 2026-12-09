@@ -28,6 +28,10 @@ Two settings exist for the RQ2 ablations (PLAN §10; scripts/ablations.py trains
 INPUT_GROUPS), and --unit-temperatures takes both experts at T = 1, for the inputs and
 for the fused prediction, with the input statistics computed at T = 1
 (scripts/fit_feature_stats.py --unit-temperatures). Either one shows in the run's name.
+
+A third RQ2 ablation, per-point vs neighbourhood (scripts/neighbourhood.py trains it):
+--neighbourhood adds the 76 neighbourhood inputs (router/features.py `context`), so the
+router reads 89 inputs; the run is named router-lambda<..>-tau<..>-neighbourhood-seed<..>.
 """
 from __future__ import annotations
 
@@ -41,7 +45,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protocol import dumps  # noqa: E402
-from router import diagnostics, features, runs, training  # noqa: E402
+from router import diagnostics, features, models, runs, training  # noqa: E402
 from scripts import _fusion_run  # noqa: E402
 from scripts._common import run_masked  # noqa: E402
 
@@ -56,7 +60,7 @@ class Observer:
 
     @torch.no_grad()
     def add(self, model, points: training.Points, pred: torch.Tensor) -> None:
-        weights = torch.exp(model.log_weights(points.inputs))
+        weights = torch.exp(model.log_weights(model.read(points)))
         self.summary.add(weights, points.log_q, points.target, points.range_bin, pred)
 
     def report(self) -> dict:
@@ -101,6 +105,10 @@ def main() -> int:
         print("STOP: --lambda-route and --lambda-balance must not be negative, --tau must be positive, "
               "--balance-floor must lie in 0..1")
         return 1
+    if args.neighbourhood and (args.without or args.unit_temperatures):
+        print("STOP: --neighbourhood adds inputs to the router as it is; it is one ablation, not to be combined with "
+              "--without or --unit-temperatures")
+        return 1
     if args.unit_temperatures and args.temperatures is not None:
         print("STOP: --temperatures has no use with --unit-temperatures, which takes T = 1 for both experts")
         return 1
@@ -108,7 +116,7 @@ def main() -> int:
     if setup is None:
         return 1
     columns = None if args.without is None else features.columns_without(args.without)
-    inputs = len(features.NAMES) if columns is None else len(columns)
+    inputs = (len(features.NAMES) if columns is None else len(columns)) + (models.CONTEXT_INPUTS if args.neighbourhood else 0)
     edges = list(training.range_edges())
     h_floor = args.balance_floor * math.log(len(dumps.EXPERTS))
     recipe = _fusion_run.base_recipe(
@@ -125,7 +133,8 @@ def main() -> int:
     if args.unit_temperatures:
         recipe["unit_temperatures"] = True
     run = args.run or runs.run_name(args.lambda_route, args.tau, args.seed, args.lambda_balance, args.balance_floor,
-                                    without=args.without, unit_temperatures=args.unit_temperatures)
+                                    without=args.without, unit_temperatures=args.unit_temperatures,
+                                    neighbourhood=args.neighbourhood)
 
     def make_objective(class_weights: torch.Tensor):
         return training.router_objective(class_weights, lambda_route=args.lambda_route, tau=args.tau,
@@ -133,7 +142,8 @@ def main() -> int:
 
     title = (f"router, lambda_route {args.lambda_route:g}, tau {args.tau:g}, lambda_balance {args.lambda_balance:g}"
              + (f", without the {args.without} inputs ({inputs} inputs)" if columns is not None else "")
-             + (", T = 1 for both experts" if args.unit_temperatures else ""))
+             + (", T = 1 for both experts" if args.unit_temperatures else "")
+             + (f", with the {models.CONTEXT_INPUTS} neighbourhood inputs ({inputs} inputs)" if args.neighbourhood else ""))
     return _fusion_run.execute(args, setup, run=run, method="router", title=title, recipe=recipe,
                                make_objective=make_objective, make_observer=Observer, show_extra=show_routing,
                                model_options=None if columns is None else {"columns": columns})

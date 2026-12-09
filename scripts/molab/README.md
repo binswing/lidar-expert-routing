@@ -77,11 +77,11 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: RQ5, the sparser sensor, on final_eval (sequence 08), as one background job (PLAN §10,
-# §16 of 9 Dec: the design was fixed before this runs). The cell returns after about 5 minutes in a new session (tests
+# cell 4: the current task. Last run: RQ5, the sparser sensor, on final_eval (sequence 08), as one background job (done
+# 9 Dec, 23.6 min, notebook 26_rq5.ipynb; PLAN §10, §16 of 9 Dec: the design was fixed before it ran). The cell returns after about 5 minutes in a new session (tests
 # and the restore); the job starts only if both pass. The job computes both experts' outputs for the full scans,
 # scores the full-input pass and stores it, deletes those outputs, writes the sparse copy, computes the experts'
-# outputs for it, scores the sparse-input pass and stores it; not measured, probably about 1 hour. Then cells 5 and 6.
+# outputs for it, scores the sparse-input pass and stores it; 23.6 min on 9 Dec. Then cells 5 and 6.
 # If cell 5 says "not running" before the job has ended with exit code 0, run this cell again: a stored pass is not
 # computed again, and a pass is never stored twice.
 INSTALLED  # makes marimo run cell 3 first
@@ -104,7 +104,7 @@ INSTALLED
 sh(f"{PY} scripts/rq5.py table", cwd=REPO)
 ```
 
-What cells 4, 5 and 6 do now:
+What cells 4, 5 and 6 did (RQ5, 9 Dec):
 
 - Cell 4 runs the tests of the new code, restores the scans and labels of `final_eval` (sequence 08), and, only if both succeed, starts one background job, `scripts/rq5.py run`. The job:
   - computes both experts' outputs for the full scans (`scripts/dump_spunet.py`, `scripts/dump_cenet.py`) and scores every method with full input on the points the sparser sensor keeps; this pass is stored in the checkpoint repo (`final_eval/rq5/full.json`) before anything about it is printed;
@@ -200,7 +200,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `23_final_eval.ipynb` | the single evaluation on `final_eval`: both experts' outputs for sequence 08, every method scored once and stored (29.9 min), and the result: router 64.59%, stacking 54.44%, plain average 65.64%, 8 Dec |
 | `24_reliability.ipynb` | the data of the reliability diagrams, from the stored final_eval scores, 9 Dec |
 | `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans: the odd rows of CENet's range image hold about half the points (median 49.8%), unevenly by range; the point order gives the laser lines in most scans, 9 Dec |
-| `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job, and the table (next, cells 4 to 6) |
+| `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job (23.6 min), and the table: every method loses 2.59 to 6.06 mIoU points, the router 3.48, the plain average 4.23, 9 Dec |
 
 `scripts/molab/result/` is git-ignored.
 

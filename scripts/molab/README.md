@@ -188,7 +188,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `22_calibration.ipynb` | the calibrators of baseline 8 and the calibration head, fitted on `router_dev` for the 20 methods as a background job (fitted on 19 Nov, about 2 h; this notebook is of a later session that found all 20 stored), and their tables |
 | `23_final_eval.ipynb` | the single evaluation on `final_eval`: both experts' outputs for sequence 08, every method scored once and stored (29.9 min), and the result: router 64.59%, stacking 54.44%, plain average 65.64%, 8 Dec |
 | `24_reliability.ipynb` | the data of the reliability diagrams, from the stored final_eval scores, 9 Dec |
-| `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans (next, cell 4) |
+| `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans: the odd rows of CENet's range image hold about half the points (median 49.8%), unevenly by range; the point order gives the laser lines in most scans, 9 Dec |
 
 `scripts/molab/result/` is git-ignored.
 

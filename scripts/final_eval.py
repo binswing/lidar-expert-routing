@@ -176,8 +176,14 @@ def frame_loader(args: argparse.Namespace, predictors: dict, scale: list[float])
     return load
 
 
-def score(args, frames: list[str], predictors: dict, calibrators: dict, device: str) -> tuple[dict, dict, dict]:
-    """The pass over final_eval. Returns the scores of every method, the per-scan confusion matrices and the routing."""
+def score(args, frames: list[str], predictors: dict, calibrators: dict, device: str,
+          select=None) -> tuple[dict, dict, dict]:
+    """The pass over final_eval. Returns the scores of every method, the per-scan confusion matrices and the routing.
+
+    `calibrators` maps each method to the calibrators to apply (none: {}). `select(frame)`, if given, is a boolean
+    mask over the scan's points: only the labelled points it keeps are scored, while every method still reads the
+    whole scan (RQ5 scores the full input on the points a sparser sensor would keep). Without it every labelled
+    point is scored."""
     learned = [p for p in predictors.values() if p.model is not None]
     scale = learned[0].scale if learned else [1.0] * len(dumps.EXPERTS)
     if any(p.scale != scale for p in learned):
@@ -187,8 +193,8 @@ def score(args, frames: list[str], predictors: dict, calibrators: dict, device: 
     bins, classes = len(edges) - 1, metrics.load_config()["num_classes"]
     keys = list(predictors)
     raw = {key: Accumulator(device, per_frame=True) for key in keys}
-    calibrated = {(key, kind): Accumulator(device) for key in keys for kind in calibration.KINDS}
-    changed = {(key, kind): torch.zeros((), dtype=torch.int64, device=device) for key in keys for kind in calibration.KINDS}
+    calibrated = {(key, kind): Accumulator(device) for key in keys for kind in calibrators.get(key, {})}
+    changed = {pair: torch.zeros((), dtype=torch.int64, device=device) for pair in calibrated}
     ceilings = {name: Accumulator(device, per_frame=name == "oracle") for name in ("oracle", "either_right")}
     routers = [key for key in keys if predictors[key].method.family == "router"]
     routing = {key: diagnostics.RoutingSummary(edges) for key in routers}
@@ -206,28 +212,38 @@ def score(args, frames: list[str], predictors: dict, calibrators: dict, device: 
         points = training.labelled(training.points_of(frame, scale, standardiser, device)) if learned else None
         if points is not None and not torch.equal(points.target, target):
             raise Refused(f"{frame.name}: the learned methods' points are not the labelled points of the scan")
+        if select is None:
+            def pick(values):
+                return values
+        else:   # the scored points among the labelled ones; every method was computed on the whole scan
+            sub = torch.from_numpy(np.asarray(select(frame), dtype=bool)[keep]).to(device)
+
+            def pick(values):
+                return values[sub]
+            target, range_bin, range_m, density = pick(target), pick(range_bin), pick(range_m), pick(density)
         for key in keys:
             predictor = predictors[key]
             with torch.no_grad():
                 if predictor.model is None:
-                    prob, log_p = (torch.from_numpy(a).to(device) for a in frame.fixed[key])
+                    prob, log_p = (pick(torch.from_numpy(a).to(device)) for a in frame.fixed[key])
                 else:
-                    log_p = predictor.model.log_prob(points).to(torch.float64)
+                    log_p = pick(predictor.model.log_prob(points).to(torch.float64))
                     prob = torch.exp(log_p)
                 raw[key].add(target, range_bin, prob=prob, group=frame.sequence)
                 pred = prob.argmax(dim=1)
-                for kind, model in calibrators[key].items():
+                for kind, model in calibrators.get(key, {}).items():
                     cal = torch.exp(calibration.apply(model, log_p, range_m, density))
                     calibrated[(key, kind)].add(target, range_bin, prob=cal)
                     changed[(key, kind)] += (cal.argmax(dim=1) != pred).sum()
                 if key in routing:
-                    weights = torch.exp(predictor.model.log_weights(points.inputs)).to(torch.float64)
-                    routing[key].add(weights, points.log_q, points.target, points.range_bin, pred)
+                    weights = pick(torch.exp(predictor.model.log_weights(points.inputs)).to(torch.float64))
+                    routing[key].add(weights, pick(points.log_q), pick(points.target), pick(points.range_bin), pred)
                     cell = target * bins + range_bin
                     class_bin[key][0] += torch.bincount(cell, minlength=classes * bins).to(torch.float64)
                     class_bin[key][1] += torch.bincount(cell, weights=weights[:, 0], minlength=classes * bins)
         for name, accumulator in ceilings.items():
-            accumulator.add(target, range_bin, pred=torch.from_numpy(frame.ceilings[name]).to(device), group=frame.sequence)
+            accumulator.add(target, range_bin, pred=pick(torch.from_numpy(frame.ceilings[name]).to(device)),
+                            group=frame.sequence)
         if done % 200 == 0 or done == len(frames):
             print(f"  scoring {ROLE}: {done}/{len(frames)} scans, {(time.time() - started) / done:.3f} s per scan", flush=True)
 
@@ -235,7 +251,7 @@ def score(args, frames: list[str], predictors: dict, calibrators: dict, device: 
     for key in keys:
         method = predictors[key].method
         cal = {}
-        for kind in calibration.KINDS:
+        for kind in calibrators.get(key, {}):
             summary = calibrated[(key, kind)].evaluator().summary()
             cal[kind] = {name: summary[name] for name in ("ece", "nll", "brier", "reliability")}
             cal[kind]["by_bin"] = calibrated[(key, kind)].calibration_by_bin()

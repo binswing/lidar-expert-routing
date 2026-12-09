@@ -34,18 +34,9 @@ from eval import metrics  # noqa: E402
 from protocol import dumps, splits  # noqa: E402
 from scripts._common import run_masked  # noqa: E402
 
-FOV_UP, FOV_DOWN, ROWS, WIDTH = 3.0, -25.0, 64, 2048   # CENet's sensor settings (its arch configs)
+from protocol.sparse import FOV_DOWN, FOV_UP, ROWS, rows_of  # noqa: E402,F401  (RQ5's rule, shared with scripts/rq5.py)
 
-
-def rows_of(xyz: np.ndarray) -> np.ndarray:
-    """The range-image row of every point, as upstream's LaserScan.do_range_projection computes it (float32)."""
-    xyz = np.asarray(xyz, dtype=np.float32)
-    fov_up, fov_down = FOV_UP / 180.0 * np.pi, FOV_DOWN / 180.0 * np.pi
-    fov = abs(fov_down) + abs(fov_up)
-    depth = np.linalg.norm(xyz, 2, axis=1)
-    pitch = np.arcsin(xyz[:, 2] / depth)
-    proj_y = (1.0 - (pitch + abs(fov_down)) / fov) * ROWS
-    return np.maximum(0, np.minimum(ROWS - 1, np.floor(proj_y))).astype(np.int64)
+WIDTH = 2048   # CENet's widest range image (only for the comparison with upstream)
 
 
 def lines_of(xyz: np.ndarray) -> np.ndarray:

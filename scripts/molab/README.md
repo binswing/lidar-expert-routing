@@ -77,36 +77,47 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the probe of RQ5's rule on router_dev scans: what removing every other row of CENet's
-# range image would remove, and whether the point order gives the laser lines (PLAN §16, 9 Dec). Reads scans only, no
-# label; no GPU. A few minutes in a new session (the test, the restore of router_dev, the probe).
-# Then download the notebook as: 25_probe_rows.ipynb
+# cell 4: the current task. Now: RQ5, the sparser sensor, on final_eval (sequence 08), as one background job (PLAN §10,
+# §16 of 9 Dec: the design was fixed before this runs). The cell returns after about 5 minutes in a new session (tests
+# and the restore); the job starts only if both pass. The job computes both experts' outputs for the full scans,
+# scores the full-input pass and stores it, deletes those outputs, writes the sparse copy, computes the experts'
+# outputs for it, scores the sparse-input pass and stores it; not measured, probably about 1 hour. Then cells 5 and 6.
+# If cell 5 says "not running" before the job has ended with exit code 0, run this cell again: a stored pass is not
+# computed again, and a pass is never stored twice.
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_probe_rows.py && {PY} scripts/restore_data.py --roles router_dev"
-   f" && {PY} scripts/probe_rows.py --role router_dev --frames 40", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_rq5.py tests/test_sparse.py tests/test_final_eval.py"
+   f" && {PY} scripts/restore_data.py --roles final_eval"
+   f" && {PY} scripts/molab/job.py start --name rq5 --dir {PERSIST}/jobs -- {PY} scripts/rq5.py run", cwd=REPO)
 ```
 
 ```python
-# cell 5: the last background job, final_eval (ended 8 Dec). Not needed for the current task.
+# cell 5: look at the background job. Run it whenever you want to see how far it is.
 INSTALLED
-sh(f"{PY} scripts/molab/job.py status --name final_eval --dir {PERSIST}/jobs --lines 6", cwd=REPO)
-sh(f"grep -h -e '^=== ' -e 'frames, ' -e 'scans, ' -e '^written ' -e 'scored in' -e 'STOP' {PERSIST}/jobs/final_eval.log | tail -40", cwd=REPO)
+sh(f"{PY} scripts/molab/job.py status --name rq5 --dir {PERSIST}/jobs --lines 6", cwd=REPO)
+sh(f"grep -h -e '^=== ' -e 'frames, ' -e 'scans, ' -e '^written ' -e 'sparse copy' -e 'STOP' {PERSIST}/jobs/rq5.log | tail -40", cwd=REPO)
 ```
 
 ```python
-# cell 6: the final_eval result again, from the stored scores. Scores nothing; not needed for the current task.
+# cell 6: once cell 5 shows "ended ..., exit code 0": RQ5's table again, from the stored passes. Scores nothing.
+# Then download the notebook as: 26_rq5.ipynb
 INSTALLED
-sh(f"{PY} scripts/final_eval.py --table", cwd=REPO)
+sh(f"{PY} scripts/rq5.py table", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
 
-- Cell 4 runs the probe's test, restores the scans of `router_dev` and runs `scripts/probe_rows.py` on 40 of them: the share of points that removing every other row of CENet's range image keeps (overall and per range bin), and whether the stored point order gives the laser lines. It reads scans only, never labels, and stores nothing.
-- Cells 5 and 6 are left from the final_eval job; they are not needed now.
+- Cell 4 runs the tests of the new code, restores the scans and labels of `final_eval` (sequence 08), and, only if both succeed, starts one background job, `scripts/rq5.py run`. The job:
+  - computes both experts' outputs for the full scans (`scripts/dump_spunet.py`, `scripts/dump_cenet.py`) and scores every method with full input on the points the sparser sensor keeps; this pass is stored in the checkpoint repo (`final_eval/rq5/full.json`) before anything about it is printed;
+  - deletes those outputs, to keep the disk below about 48 GB;
+  - writes the sparse copy of sequence 08 (the points in the even rows of CENet's range image), checks every sparse scan against its full scan, computes both experts' outputs for it, and scores every method with sparse input; stored as `final_eval/rq5/sparse.json`;
+  - prints the table: each method with full and with sparse input on the same points, and the drop.
+- Each pass is stored once. If molab ends the session, run cell 4 again: the stored passes are skipped.
+- Cell 5 shows how far the job is. Cell 6 prints the table again from the stored passes.
 - If something prints `STOP`, send the output as it is.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
+- cell 4 of 9 Dec, the probe of RQ5's rule: `pytest tests/test_probe_rows.py && scripts/restore_data.py --roles router_dev && scripts/probe_rows.py --role router_dev --frames 40` (scans only, no label).
 - cell 4 of 9 Dec, the reliability data: `pytest tests/test_final_eval.py -k reliability && scripts/final_eval.py --reliability` (from the stored scores; nothing scored again).
 - cells 4 to 6 of 8 Dec, final_eval: `pytest tests/test_final_eval.py tests/test_calibration.py && scripts/restore_data.py --roles final_eval && scripts/molab/job.py start --name final_eval --dir {PERSIST}/jobs -- bash -c '...'` with `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval` and `scripts/final_eval.py` (29.9 min, scored once), `job.py status --name final_eval` and `scripts/final_eval.py --table`.
 - cells 4 to 6 of 19 Nov, the calibrators: `pytest tests/test_calibration.py`, `scripts/restore_data.py --roles router_dev`, `scripts/restore_dumps.py --experts spunet cenet --roles router_dev`, then one background job `scripts/molab/job.py start --name calibration --dir {PERSIST}/jobs -- {PY} scripts/fit_calibration.py` (20 methods in about 2 h), `job.py status --name calibration` and `scripts/fit_calibration.py --table`.
@@ -189,6 +200,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `23_final_eval.ipynb` | the single evaluation on `final_eval`: both experts' outputs for sequence 08, every method scored once and stored (29.9 min), and the result: router 64.59%, stacking 54.44%, plain average 65.64%, 8 Dec |
 | `24_reliability.ipynb` | the data of the reliability diagrams, from the stored final_eval scores, 9 Dec |
 | `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans: the odd rows of CENet's range image hold about half the points (median 49.8%), unevenly by range; the point order gives the laser lines in most scans, 9 Dec |
+| `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job, and the table (next, cells 4 to 6) |
 
 `scripts/molab/result/` is git-ignored.
 

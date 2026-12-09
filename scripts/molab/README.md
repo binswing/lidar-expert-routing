@@ -77,11 +77,13 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the data of the reliability diagrams (RQ4), from the stored final_eval scores
-# (PLAN §16). Scores nothing; needs no data and no GPU. About 2 minutes after the install (the test included).
-# Then download the notebook as: 24_reliability.ipynb
+# cell 4: the current task. Now: the probe of RQ5's rule on router_dev scans: what removing every other row of CENet's
+# range image would remove, and whether the point order gives the laser lines (PLAN §16, 9 Dec). Reads scans only, no
+# label; no GPU. A few minutes in a new session (the test, the restore of router_dev, the probe).
+# Then download the notebook as: 25_probe_rows.ipynb
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_final_eval.py -k reliability && {PY} scripts/final_eval.py --reliability", cwd=REPO)
+sh(f"{PY} -m pytest -q tests/test_probe_rows.py && {PY} scripts/restore_data.py --roles router_dev"
+   f" && {PY} scripts/probe_rows.py --role router_dev --frames 40", cwd=REPO)
 ```
 
 ```python
@@ -99,12 +101,13 @@ sh(f"{PY} scripts/final_eval.py --table", cwd=REPO)
 
 What cells 4, 5 and 6 do now:
 
-- Cell 4 runs the test of the new option, then `scripts/final_eval.py --reliability`, which reads the stored final_eval scores and prints, for every method (its seeds pooled) as it is and after each calibrator, the points, the mean confidence and the accuracy in each of the 15 confidence bins. These are the reliability diagrams of RQ4. Nothing is scored again.
+- Cell 4 runs the probe's test, restores the scans of `router_dev` and runs `scripts/probe_rows.py` on 40 of them: the share of points that removing every other row of CENet's range image keeps (overall and per range bin), and whether the stored point order gives the laser lines. It reads scans only, never labels, and stores nothing.
 - Cells 5 and 6 are left from the final_eval job; they are not needed now.
 - If something prints `STOP`, send the output as it is.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
+- cell 4 of 9 Dec, the reliability data: `pytest tests/test_final_eval.py -k reliability && scripts/final_eval.py --reliability` (from the stored scores; nothing scored again).
 - cells 4 to 6 of 8 Dec, final_eval: `pytest tests/test_final_eval.py tests/test_calibration.py && scripts/restore_data.py --roles final_eval && scripts/molab/job.py start --name final_eval --dir {PERSIST}/jobs -- bash -c '...'` with `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval` and `scripts/final_eval.py` (29.9 min, scored once), `job.py status --name final_eval` and `scripts/final_eval.py --table`.
 - cells 4 to 6 of 19 Nov, the calibrators: `pytest tests/test_calibration.py`, `scripts/restore_data.py --roles router_dev`, `scripts/restore_dumps.py --experts spunet cenet --roles router_dev`, then one background job `scripts/molab/job.py start --name calibration --dir {PERSIST}/jobs -- {PY} scripts/fit_calibration.py` (20 methods in about 2 h), `job.py status --name calibration` and `scripts/fit_calibration.py --table`.
 - cells 4 to 6 of 18 Nov, the RQ2 ablations: the ablation, router, feature and grid tests, the two restores, then one background job `scripts/molab/job.py start --name ablations --dir {PERSIST}/jobs -- {PY} scripts/ablations.py` (27 runs in 313.5 min), `job.py status --name ablations` and `scripts/ablations.py --table`.
@@ -185,6 +188,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `22_calibration.ipynb` | the calibrators of baseline 8 and the calibration head, fitted on `router_dev` for the 20 methods as a background job (fitted on 19 Nov, about 2 h; this notebook is of a later session that found all 20 stored), and their tables |
 | `23_final_eval.ipynb` | the single evaluation on `final_eval`: both experts' outputs for sequence 08, every method scored once and stored (29.9 min), and the result: router 64.59%, stacking 54.44%, plain average 65.64%, 8 Dec |
 | `24_reliability.ipynb` | the data of the reliability diagrams, from the stored final_eval scores, 9 Dec |
+| `25_probe_rows.ipynb` | the probe of RQ5's rule on router_dev scans (next, cell 4) |
 
 `scripts/molab/result/` is git-ignored.
 

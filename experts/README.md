@@ -36,7 +36,7 @@ Also switched off: logging to Weights & Biases (`enable_wandb=False`).
     python scripts/train_spunet.py --until-epoch 1     # first epoch of the 50-epoch schedule: the timing run
     python scripts/train_spunet.py                     # carry on to epoch 50
 
-- The launcher always continues the run named by `--run` (default `spunet-v1`): from the local disk if a checkpoint is there, else from the private checkpoint repo, else from scratch. Repeating a command whose `--until-epoch` is reached does nothing.
+- The launcher always continues the run named by `--run` (default `spunet-v1`): from the local disk if a checkpoint is there, else from the checkpoint repo, else from scratch. Repeating a command whose `--until-epoch` is reached does nothing.
 - A checkpoint is only continued by the same recipe (upstream commit, patch, epochs, batch size, seed, clip box, class weights). Otherwise the launcher stops.
 - The learning-rate schedule is built for all 50 epochs before a session is shortened, so a short session is the first part of the full run. Checked: the learning rates logged across a stop and a restart equal those of an uninterrupted schedule.
 - A continued session uses seed + (epochs done), so it does not replay the shuffling of the first session. A run with interruptions is therefore not bit-identical to one without.

@@ -75,7 +75,7 @@ The brief also asks that the codebase contain our own implementation work.
 | Durable storage | private HF repos, 100 GB free private tier. **Measured 13 Nov: the compact data is 22.79 GB.** Budget (computed): compact data 22.3 GB + fp16 expert outputs for router_train and dev (2 × 17.7 GB) = **57.8 GB**; 75.5 GB with a third expert. Final-eval outputs (18.6 GB per expert) are generated on the fly, never stored. **15 Nov, from the exact point counts:** outputs 36.77 GB + 0.48 GB of `lost_pixel` flags, so data + outputs = 60.0 GB of the 100 GB |
 | Code | GitHub `binswing/lidar-expert-routing` (`LiDAR_seg_test` until 27 Dec). |
 
-HF repos (all private until submission; names in `configs/storage.yaml`):
+HF repos (all private until 27 Dec, when the checkpoint repo was made public; names in `configs/storage.yaml`):
 - `b1nswing/semantickitti-compact` (dataset)
 - `b1nswing/lidar-routing-outputs` (dataset: expert log-probabilities)
 - `b1nswing/lidar-routing-checkpoints` (model)
@@ -401,7 +401,7 @@ protocol/class_weights.py             class frequencies and loss weights per rol
 protocol/dumps.py                     the expert output format of §5.3 and its checks (added 13 Nov)
 protocol/dump_store.py                the shards the expert outputs are stored in on HF (added 15 Nov)
 data/class_counts.json                points per label for every sequence, from day-1 check (b) (added 13 Nov)
-configs/storage.yaml                  the three private HF repos (added 13 Nov)
+configs/storage.yaml                  the three HF repos (added 13 Nov)
 scripts/hf_store.py                   upload, download and access check for those repos (added 13 Nov)
 scripts/make_splits.py                writes the lists; --check fails on drift; --root also checks scans and labels on disk
 scripts/pack_data.py, restore_data.py §12
@@ -622,3 +622,4 @@ Tests that must exist and pass:
 | 27 Dec | **GitHub repo renamed** to `binswing/lidar-expert-routing` (before: `LiDAR_seg_test`, which GitHub redirects). Changed with it: the molab cells (the clone is now `/tmp/lidar-expert-routing`, so an old notebook needs the new cell 1), their test, §3, §15, and the report's repository link. **README rewritten** for readers who do not know the project: results first, commands to copy, no status table (its history is in this section). The repo is visible without signing in; the three Hugging Face repos are not, so the report's sentence that the checkpoints are released is not true yet |
 | 27 Dec | **Author, course and licence.** (1) **Author:** one name on the report, with the student ID. (2) **Course: CO3117 Machine Learning.** Earlier versions of this plan, the README and the report named CO3133 Deep Learning and Applications (HK252); §2 still summarises the brief of that name and was not checked against another one. (3) **MIT licence** for the code (`LICENSE`); reused sources keep theirs, and the data and the pictures of scans stay under CC BY-NC-SA. No `\TODO` is left in the report |
 | 27 Dec | **This plan shortened.** §15 is now a summary of the fixed points, and older rows are worded more briefly. No decision, date or number of a run was changed; the earlier wording is in the git history |
+| 27 Dec | **Checkpoints released:** `b1nswing/lidar-routing-checkpoints` is public (246 files, 0.79 GB; its 103 text files were searched for tokens and the KITTI download link: none). The data and outputs repos stay private. The report and the README link to it. This replaces the note above that the report's sentence on the checkpoints was not true yet |

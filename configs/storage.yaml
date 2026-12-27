@@ -1,4 +1,4 @@
-# Where the large files live (docs/PLAN.md §3). All three repos are private.
+# Where the large files live (docs/PLAN.md §3). The checkpoint repo is public since 27 Dec 2026, the other two are private.
 # The token is read from the HF_TOKEN environment variable (a molab secret); it is never stored here.
 hf_user: b1nswing
 repos:

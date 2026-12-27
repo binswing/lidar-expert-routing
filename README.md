@@ -85,7 +85,7 @@ Two changes were made later. On 13 Nov, before any result existed, "stacking" be
 
 Everything ran in molab notebooks with one NVIDIA RTX PRO 6000 (96 GB). A session lasts at most 12 hours and keeps nothing, so data, expert outputs and checkpoints are stored in Hugging Face repos. The notebook cells are in [scripts/molab/README.md](scripts/molab/README.md).
 
-Our own Hugging Face repos are private at the moment. Without access to them, start from step 1 with your own.
+Our trained checkpoints are public: [b1nswing/lidar-routing-checkpoints](https://huggingface.co/b1nswing/lidar-routing-checkpoints). The repos with the data and the experts' outputs stay private, because we cannot redistribute the data. To repeat the runs, start from step 1 with your own repos.
 
 ### Set up
 

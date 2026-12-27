@@ -49,7 +49,7 @@
 \maketitle
 
 \begin{abstract}
-Voxel-based and range-image networks for LiDAR semantic segmentation make different mistakes: an oracle picking the better of the two per point would gain about ten mIoU points over the better one. Can a small learned router capture part of that gap? Two experts, a sparse voxel U-Net (SpUNet) and a range-image network (CENet), are trained on SemanticKITTI and frozen. A 5k-parameter router reads 13 per-point inputs (the experts' confidence and disagreement; the point's range, elevation, intensity and density) and weights the experts' temperature-scaled distributions; it is trained on sequences the experts never saw, with a segmentation loss and a routing loss towards the expert that gave the true class more probability. The router reaches 63.86\% mIoU on the development split against 55.06\% for stacking with the same inputs, so the pre-registered claim holds; but it leads plain averaging (63.65\%) by only 0.21 points, with a 95\% block-bootstrap interval including zero. On sequence~08, evaluated once, the claim holds again (64.59\% against 54.44\%), but the router falls 1.05 points below averaging, almost entirely on one class (truck), though the best method beyond 30\,m. With half of the laser rows removed it loses less than averaging (3.48 against 4.23 points) but stays behind. Given the experts' predictions at each point's 15 nearest neighbours, it gains 0.91 points on the development split, which a per-point router of the same size does not. Range-aware calibrators remove most of its far-range miscalibration, and it adds about 3\,ms per scan.
+Voxel-based and range-image networks for LiDAR semantic segmentation make different mistakes: an oracle picking the better of the two per point would gain about ten mIoU points over the better one. Can a small learned router capture part of that gap? Two experts, a sparse voxel U-Net (SpUNet) and a range-image network (CENet), are trained on SemanticKITTI and frozen. A 5k-parameter router reads 13 per-point inputs (the experts' confidence and disagreement; the point's range, elevation, intensity and density) and weights the experts' temperature-scaled distributions; it is trained on sequences the experts never saw, with a segmentation loss and a routing loss towards the expert that gave the true class more probability. The router reaches 63.86\% mIoU on the development split against 55.06\% for stacking with the same inputs, so the pre-registered claim holds; but it leads plain averaging (63.65\%) by only 0.21 points, with a 95\% block-bootstrap interval including zero. On sequence~08, evaluated once, the claim holds again (64.59\% against 54.44\%), but the router falls 1.05 points below averaging, almost entirely on one class (truck), though it is the best method beyond 30\,m. With half of the laser rows removed it loses less than averaging (3.48 against 4.23 points) but stays behind. Given the experts' predictions at each point's 15 nearest neighbours, it gains 0.91 points on the development split, which a per-point router of the same size does not. Range-aware calibrators remove most of its far-range miscalibration, and it adds about 3\,ms per scan.
 \keywords{LiDAR semantic segmentation \and late fusion \and mixture of experts \and calibration \and SemanticKITTI}
 \end{abstract}
 
@@ -146,6 +146,7 @@ A calibrator divides a method's log-probabilities by a positive temperature and 
 \centering
 \caption{Splits. Roles are whole sequences; points and labelled points from the label files.}\label{tab:splits}
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{llrrrl}
 \toprule
 Role & Sequences & Scans & Points & Labelled & Used for \\
@@ -164,6 +165,7 @@ final\_eval & 08 & 4,071 & 499,079,562 & 95.5\% & one evaluation of every method
 \caption{Class distribution: share of each role's labelled points (\%; exp.\ = expert, r.\ = router).}\label{tab:classes}
 \scriptsize
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{2.5pt}
 \begin{tabular}{lrrrr|lrrrr}
 \toprule
 Class & exp.\_train & r.\_train & r.\_dev & final & Class & exp.\_train & r.\_train & r.\_dev & final \\
@@ -217,6 +219,7 @@ Everything runs on one NVIDIA RTX PRO 6000 (96\,GB) in free molab notebooks of a
 \centering
 \caption{Router grid on router\_dev: mIoU (\%) for seeds 0, 1, 2, mean and range.}\label{tab:grid}
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{6pt}
 \begin{tabular}{llcccc}
 \toprule
 $\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
@@ -238,6 +241,7 @@ $\lr$ & $\tau$ & Seeds 0 / 1 / 2 & Mean & Range & ECE (\%) \\
 \centering
 \caption{All methods on router\_dev (1,101 scans, 124,257,553 points): mIoU (\%), mean and range over seeds where there are seeds, and the share of the gap between SpUNet (61.17\%) and the oracle (71.57\%) that each closes.}\label{tab:dev}
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{6pt}
 \begin{tabular}{lccc}
 \toprule
 Method & mIoU & Range & Gap closed \\
@@ -261,7 +265,7 @@ Oracle (uses labels) & 71.57 & -- & 1 \\
 \end{adjustbox}
 \end{table}
 
-\paragraph{Learned baselines.} Both kinds of fixed weights (4, class-wise, and 5, global) are fitted on router\_train and score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points where the experts disagree) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
+\paragraph{Learned baselines.} Both kinds of fixed weights (4, class-wise, and 5, global) are fitted on router\_train and score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points with a cosine similarity below 0.85) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
 
 \subsection{Final evaluation (RQ1)}\label{sec:final}
 Table~\ref{tab:final} gives every method on final\_eval (sequence 08, 4,071 scans, 476,757,723 scored points, exactly the labelled points of the sequence), evaluated once with the methods fixed at Gate 2. The primary rule holds: router $-$ stacking $=+10.15$ points (64.59\% against 54.44\%) against a threshold of 0.96, with a bootstrap interval of $[+8.26, +12.11]$ over 82 blocks and the router ahead in 100.0\% of the resamples. The second comparison does not hold: against the mean of probabilities at $T=1$ (65.64\%) the router is $-1.05$ points, with an interval of $[-1.77, +0.63]$ and the router ahead in 34.0\% of the resamples. Averaging with the fitted temperatures, both means of log-probabilities and the AMVNet-style refinement also score above the router, which closes 15.1\% of the gap from SpUNet (63.05\%) to the oracle (73.25\%) against 25.4\% for averaging. Stacking again falls far below the better expert and again never predicts bicyclist (IoU 0.00, against 91.52\% for the router).
@@ -270,6 +274,7 @@ Table~\ref{tab:final} gives every method on final\_eval (sequence 08, 4,071 scan
 \centering
 \caption{All methods on final\_eval (sequence 08): mIoU, mIoU over the 17 classes present in router\_train, mIoU at 30\,m and more (all \%), and gap closed. Methods with seeds: mean (range). Bold: the best method in each column.}\label{tab:final}
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{5pt}
 \begin{tabular}{lcccc}
 \toprule
 Method & mIoU & mIoU-17 & 30\,m+ & Gap closed \\
@@ -303,6 +308,7 @@ Each ablation changes one thing in the router of Gate 2 and is trained with thre
 \caption{RQ2 ablations on router\_dev, each changing one thing in the router of Gate 2: mIoU (\%) mean and range over three seeds, difference from the router of Gate 2 and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:ablations}
 \small
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{2.5pt}
 \begin{tabular}{lccccccc}
 \toprule
 Change & Mean & Range & Diff. & Rule & 30\,m+ & ECE & NLL \\
@@ -327,6 +333,7 @@ $\tau=4$ & 63.94 & 0.05 & $+0.08$ & higher & 43.04 & 2.66 & 0.3990 \\
 \caption{RQ2, per-point versus neighbourhood on router\_dev: the router of Gate~2, stacking (6) and the AMVNet-style refinement (7), each without and with the 76 neighbourhood inputs, and the per-point router widened to about the size of the neighbourhood router (width 92), three seeds each. Parameters; mIoU (\%) mean and range over the seeds, the difference of the means from the method's per-point row and the rule of Eq.~\eqref{eq:rule}; then means of mIoU at 30\,m and more, ECE (\%) and NLL.}\label{tab:neighbourhood}
 \small
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lcccccccc}
 \toprule
 Method & Params & Mean & Range & Diff. & Rule & 30\,m+ & ECE & NLL \\
@@ -354,6 +361,7 @@ On final\_eval (Table~\ref{tab:bins}, Fig.~\ref{fig:range}a) the router loses to
 \centering
 \caption{mIoU (\%) per range bin on final\_eval, means over seeds.}\label{tab:bins}
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{5pt}
 \begin{tabular}{lcccccc}
 \toprule
 Method & 0--10\,m & 10--20\,m & 20--30\,m & 30--40\,m & 40+\,m & 30\,m+ \\
@@ -463,6 +471,7 @@ The calibrators fitted on router\_dev show how each method's confidence is off: 
 \caption{Calibration on final\_eval: ECE (\%) and NLL as the method is (--) and after each calibrator fitted on router\_dev (G: global temperature, D: DeptS, H: calibration head); means over seeds. Below: the router's ECE (\%) per range bin.}\label{tab:calibration}
 \scriptsize
 \begin{adjustbox}{max width=\linewidth}
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lcccc|cccc}
 \toprule
  & \multicolumn{4}{c|}{ECE} & \multicolumn{4}{c}{NLL} \\
@@ -523,7 +532,7 @@ Router, 40+\,m & 14.92 & 10.99 & 2.97 & 3.14 & & & & \\
 \subsection{Is it robust to a sparser sensor? (RQ5)}\label{sec:sparse}
 After the main evaluation we simulated a sensor with half the vertical resolution: a point of sequence 08 is removed when its row in CENet's 64-row range image ($+3^\circ$ to $-25^\circ$) is odd. This keeps 241,129,927 of the 476,757,723 labelled points (50.58\%), not evenly by range: on 40 router\_dev scans it kept a median of 46.7\% of the points at 30--40\,m. A row is not a laser (one laser's points spread over about $0.5^\circ$ in pitch, a row over $0.44^\circ$), so this is close to, but not exactly, a 32-beam sensor. Both experts were run again, unchanged, on the sparse scans, and every method was computed from their outputs with everything fitted on full scans; nothing was retrained and no calibrator was applied. The reference is the same method with full input, scored on the same kept points (with the outputs of the main evaluation), so the drop measures only the lost input; with full input every method scores 0.03 to 0.14 points higher on the kept points than on all points. The design was fixed before the run, and no decision rule is attached.
 
-Every method loses 2.59 to 6.06 points (Table~\ref{tab:sparse}). The experts lose in different places: CENet 6.06 points, about evenly at every range; SpUNet only 1.28 within 10\,m, but its drop grows with range, to 12.46 at 30--40\,m. The router loses 3.48 points (range 0.06 over seeds), less than any fixed average (3.88 to 4.43) and the AMVNet-style refinement (5.24). Its deficit against averaging at $T=1$ shrinks from 1.14 to 0.40 points, and it moves ahead of the AMVNet-style refinement (from $-0.38$ to $+1.37$), but averaging stays the best method (61.54\%). The router's smaller loss comes from within 30\,m; at 30\,m and more it loses 10.42 points, against 9.31 for averaging. Over the 17 classes present in router\_train the drops are similar (2.90 to 6.41 points; the router 3.77). Its density and lost-pixel inputs change with the sensor while their statistics come from full scans, which may explain this; its weights under sparse input were not measured. Stacking loses least (2.90 points), from about ten points lower. The oracle loses 4.03 points and stays 9.45 points above SpUNet, so most of the room for fusion remains.
+Every method loses 2.59 to 6.06 points (Table~\ref{tab:sparse}). The experts lose in different places: CENet 6.06 points, about evenly at every range; SpUNet only 1.28 within 10\,m, but its drop grows with range, to 12.46 at 30--40\,m. The router loses 3.48 points (range 0.06 over seeds), less than any fixed average (3.88 to 4.43) and the AMVNet-style refinement (5.24). Its deficit against averaging at $T=1$ shrinks from 1.14 to 0.40 points, and it moves ahead of the AMVNet-style refinement (from $-0.38$ to $+1.37$), but averaging stays the best method (61.54\%). The router's smaller loss comes from within 30\,m; at 30\,m and more it loses 10.42 points, against 9.31 for averaging. Over the 17 classes present in router\_train the drops are similar (2.90 to 6.41 points; the router 3.77). Its density and lost-pixel inputs change with the sensor while their statistics come from full scans, which may explain this; its weights under sparse input were not measured. Both stacking networks lose least (2.90 and, for 6b, 2.59 points), from about ten points lower. The oracle loses 4.03 points and stays 9.45 points above SpUNet, so most of the room for fusion remains.
 
 \begin{table}[t]
 \centering

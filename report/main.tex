@@ -258,7 +258,7 @@ Oracle (uses labels) & 71.57 & -- & 1 \\
 \end{adjustbox}
 \end{table}
 
-\paragraph{Learned baselines.} The class-wise and global weights (4 and 5), fitted on router\_train, both score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points where the experts disagree) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
+\paragraph{Learned baselines.} Both kinds of fixed weights (4, class-wise, and 5, global) are fitted on router\_train and score below plain averaging on router\_dev. The AMVNet-style head is right on fewer of the disputed points (53.9\% to 54.3\% of the 12.2\% of points where the experts disagree) than the geometric mean it replaces there (55.6\%), so baseline 7 ends level with that mean.
 
 \subsection{Final evaluation (RQ1)}\label{sec:final}
 Table~\ref{tab:final} gives every method on final\_eval (sequence 08, 4,071 scans, 476,757,723 scored points, exactly the labelled points of the sequence), evaluated once with the methods fixed at Gate 2. The primary rule holds: router $-$ stacking $=+10.15$ points (64.59\% against 54.44\%) against a threshold of 0.96, with a bootstrap interval of $[+8.26, +12.11]$ over 82 blocks and the router ahead in 100.0\% of the resamples. The second comparison does not hold: against the mean of probabilities at $T=1$ (65.64\%) the router is $-1.05$ points, with an interval of $[-1.77, +0.63]$ and the router ahead in 34.0\% of the resamples. Averaging with the fitted temperatures, both means of log-probabilities and the AMVNet-style refinement also score above the router, which closes 15.1\% of the gap from SpUNet (63.05\%) to the oracle (73.25\%) against 25.4\% for averaging. Stacking again falls far below the better expert and again never predicts bicyclist (IoU 0.00, against 91.52\% for the router).
@@ -441,7 +441,7 @@ all points & \cellcolor{orange!2!white}0.493 & \cellcolor{orange!1!white}0.496 &
 \parbox[t]{0.2500\linewidth}{\centering (a) labels}%
 \parbox[t]{0.2500\linewidth}{\centering (b) which expert is right}%
 \parbox[t]{0.2500\linewidth}{\centering (c) router's weight}%
-\parbox[t]{0.2500\linewidth}{\centering (d) router against average}\\[2pt]
+\parbox[t]{0.2500\linewidth}{\centering (d) router vs.\ average}\\[2pt]
 \includegraphics[width=\linewidth]{example_routing.png}\\[2pt]
 \parbox[t]{0.2500\linewidth}{\centering classes below}%
 \parbox[t]{0.2500\linewidth}{\centering \swatch{257DE0}{only SpUNet} \swatch{F47230}{only CENet}}%

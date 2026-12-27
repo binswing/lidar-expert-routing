@@ -4,7 +4,7 @@ The project report in Springer's LNCS format (`main.tex`, `references.bib`).
 
 ## Compiling
 
-There is no LaTeX installation in this repository's environment. Compile on Overleaf:
+The laptop has MiKTeX with the LNCS class: in this folder, `latexmk -pdf -outdir=../results/report main.tex` builds the report into the git-ignored `results/report/`. On Overleaf:
 
 1. New project from the Springer LNCS template (it brings `llncs.cls` and `splncs04.bst`).
 2. Replace its main file with `main.tex` and add `references.bib`, under exactly that name and in the same folder as `main.tex` (`main.tex` reads `\bibliography{references}`; the template's own sample `.bib` is not used). Upload `example_labels.png` and `example_routing.png` to the same folder.

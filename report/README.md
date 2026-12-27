@@ -1,6 +1,6 @@
 # Report
 
-The project report in Springer's LNCS format: [ML_261.pdf](ML_261.pdf), compiled on Overleaf from `main.tex` and `references.bib`.
+The project report in Springer's LNCS format: [ML_261.pdf](ML_261.pdf), compiled from `main.tex` and `references.bib`.
 
 ## Compiling
 
@@ -19,4 +19,4 @@ If the citations come out as `[?]` and the References section is empty, BibTeX f
 - Figs. 1 and 4 (scans seen from above) are the files `example_labels.png` and `example_routing.png` in this folder, drawn by `scripts/example_scans.py` (`scripts/molab/result/29_example_scans.ipynb`).
 - Other figures: Fig. 2 (mIoU per range bin; router minus averaging on both splits) and Fig. 3 (the router's weight per class and range bin) are pgfplots and coloured tables written by a script from the printed final_eval tables; they need `pgfplots`, which Overleaf has. Fig. 5 (reliability diagrams) is written the same way from `scripts/final_eval.py --reliability` (`scripts/molab/result/24_reliability.ipynb`).
 
-Every number already in the text comes from a script of this repository and is recorded in `docs/PLAN.md` §16. The bibliography should be checked against the sources before submission.
+Every number already in the text comes from a script of this repository and is recorded in `docs/PLAN.md` §16. Every entry of the bibliography was checked against its publisher's record on 27 Dec 2026.

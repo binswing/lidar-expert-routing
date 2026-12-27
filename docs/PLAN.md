@@ -390,7 +390,7 @@ LICENSE                               MIT, for the code
 README.md                             results, method, protocol and claim, how to reproduce, data access, layout, reuse table
 pytest.ini                            pythonpath = . ; testpaths = tests
 requirements.txt                      torch==2.11.0 (preinstalled), spconv-cu126==2.3.8, numpy, pyyaml, pytest, huggingface_hub, fsspec, aiohttp, torch_geometric, timm, addict
-.gitignore                            results/*, data/raw|packed|dumps, *.bin *.label *.npy *.npz *.pth *.pt *.ckpt *.safetensors *.zip, .env, *token*
+.gitignore                            results/, data/raw|packed|dumps, *.bin *.label *.npy *.npz *.pth *.pt *.ckpt *.safetensors *.zip, .env, *token*
 configs/semantickitti_classes.yaml    learning_map (semantic-kitti-api, MIT), 19 class names, ignore_index 255
 configs/metrics.yaml                  num_classes 19, range_bins [0,10,20,30,40,inf] (3D distance), far 30, ece_bins 15, seeds [0,1,2], miou_over classes_present
 data/splits/semantickitti.yaml        §4 table: frames_per_sequence, roles → sequences + expected_frames, unused 11-21

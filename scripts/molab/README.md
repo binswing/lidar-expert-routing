@@ -1,4 +1,6 @@
-# molab probes (day-1 checks)
+# Running on molab
+
+The [notebook cells](#cells-to-run-on-molab) that run everything, and the scripts they use.
 
 These scripts record the molab hardware and run the day-1 checks of docs/PLAN.md §11. Each prints a short report and writes a JSON file under `results/day1/`.
 
@@ -19,13 +21,13 @@ Checks (a) and (b) are `scripts/check_zips.py` and `scripts/class_counts.py`. Th
 The notebook has six cells. Paste each block into its own cell. Cells 1 to 3 never change; cell 4 holds the commands of the current task, cell 5 shows the state of a background job, and cell 6 holds a short task that can run beside that job. When no job is running, cells 5 and 6 are empty. `tests/test_molab_cells.py` runs these exact cells through marimo, so copy them unchanged.
 
 ```python
-# cell 1: setup. Runs once per session. The repo is private, so this needs a GitHub
-# token stored as the molab secret GITHUB_TOKEN (see "GitHub token" below).
+# cell 1: setup. Runs once per session. The clone uses a GitHub token stored as the molab
+# secret GITHUB_TOKEN (see "GitHub token" below).
 import hashlib, os, shlex, subprocess, sys, urllib.request, urllib.error
 
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 SECRETS = [os.environ.get(name, "").strip() for name in ("GITHUB_TOKEN", "HF_TOKEN", "KITTI_VELODYNE_URL")]
-REPO = "/tmp/LiDAR_seg_test"
+REPO = "/tmp/lidar-expert-routing"
 PY = shlex.quote(sys.executable)                    # the notebook's own Python, so the scripts see its packages
 PERSIST = shlex.quote(os.path.abspath("storage"))   # holds the job logs; it does not outlive the session (PLAN §3)
 
@@ -59,10 +61,10 @@ def github(path):
 print("token length:", len(TOKEN), "| starts with:", TOKEN[:4] or "(empty)",
       "| fingerprint:", hashlib.sha256(TOKEN.encode()).hexdigest()[:8])  # changes whenever the secret's value changes
 print("GitHub accepts the token:", github("/user"), "(200 = yes, 401 = no)")
-print("token can read the repo: ", github("/repos/binswing/LiDAR_seg_test"), "(200 = yes, 404 = no)")
+print("token can read the repo: ", github("/repos/binswing/lidar-expert-routing"), "(200 = yes, 404 = no)")
 
 if not os.path.isdir(REPO):
-    sh(f"git clone https://x-access-token:{TOKEN}@github.com/binswing/LiDAR_seg_test.git {REPO}")
+    sh(f"git clone https://x-access-token:{TOKEN}@github.com/binswing/lidar-expert-routing.git {REPO}")
 ```
 
 ```python
@@ -150,7 +152,7 @@ A later session gets its data with `scripts/restore_data.py --roles <the roles i
 - marimo re-runs cells on its own. Running cell 1 also runs every cell that uses `sh`, so cells 2, 3 and 4 follow by themselves, and a notebook that restarts may run everything again. That is fine: every script here is safe to repeat (the data scripts skip what is already done).
 - Running cell 2 (the pull) does not re-run cell 4. After a pull, run cell 4 yourself.
 - A name can be defined in only one cell. Do not copy `sh`, or any `import` line, into another cell.
-- If `/tmp/LiDAR_seg_test` is gone when you come back, the session was reset and cell 1 clones the repo again.
+- If `/tmp/lidar-expert-routing` is gone when you come back, the session was reset and cell 1 clones the repo again.
 
 ### The day-1 checks (done on 13 Nov)
 
@@ -217,4 +219,4 @@ The three lines printed before the clone tell you what is wrong if it fails:
 | 401 again, and the fingerprint is the same as before you changed the secret | the notebook still holds the old value | restart the notebook so it reloads its secrets |
 | can read the repo: 404 | the token is valid but has no access to this repo | recreate it with the settings below |
 
-To create the token: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Resource owner `binswing`; Repository access "Only select repositories" → `LiDAR_seg_test`; Repository permissions → Contents: Read-only. Copy the value (it starts with `github_pat_`) into the molab secret. It is shown only once.
+To create the token: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Resource owner `binswing`; Repository access "Only select repositories" → `lidar-expert-routing`; Repository permissions → Contents: Read-only. Copy the value (it starts with `github_pat_`) into the molab secret. It is shown only once.

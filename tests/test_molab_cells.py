@@ -22,7 +22,7 @@ pytest.importorskip("marimo")
 
 REPO = Path(__file__).resolve().parents[1]
 README = REPO / "scripts" / "molab" / "README.md"
-CLONE_DIR = "/tmp/LiDAR_seg_test"
+CLONE_DIR = "/tmp/lidar-expert-routing"
 SECRETS = {"GITHUB_TOKEN": "github_pat_NOT_A_REAL_TOKEN", "HF_TOKEN": "hf_NOT_A_REAL_TOKEN",
            "KITTI_VELODYNE_URL": "https://example.org/not/the/real/link.zip"}
 

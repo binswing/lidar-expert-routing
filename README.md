@@ -1,6 +1,6 @@
 # Per-point expert routing for LiDAR semantic segmentation
 
-Course project for CO3133 Deep Learning and Applications (HK252).
+Course project for CO3117 Machine Learning.
 
 A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser sensor on a car. Semantic segmentation gives every point a class, such as car, road or person. We train two networks ("experts") that see the scan in different ways, freeze them, and train a small **router** that decides, for each point, how much to trust each expert.
 
@@ -198,9 +198,11 @@ The tests use made-up data. Those that need torch, scipy or the experts' code ar
 | [scripts/molab/](scripts/molab/README.md) | the notebook cells, installation and background jobs |
 | [tests/](tests) | the test suite |
 
-## Reused code and licences
+## Licence and reused code
 
-Upstream code is not copied into this repository. Each expert is a pinned upstream version plus a patch file in [experts/](experts/README.md). Everything not listed here is our own code.
+The code in this repository is released under the [MIT licence](LICENSE). The sources below keep their own licences and copyright, including the parts of them that appear in the patch files.
+
+Each expert is a pinned upstream version, downloaded at installation, plus a patch file in [experts/](experts/README.md). Everything not listed here was written for this project.
 
 | Source | Licence | What we use |
 | --- | --- | --- |
@@ -210,4 +212,4 @@ Upstream code is not copied into this repository. Each expert is a pinned upstre
 | [Calib3D](https://github.com/worldbench/Calib3D) | Apache-2.0 | the DeptS calibration method, re-implemented in `router/calibration.py` |
 | [Lovász-Softmax](https://arxiv.org/abs/1705.08790) (Berman et al., CVPR 2018) | paper | the loss, written from the paper in `router/losses.py` |
 
-The data is licensed CC BY-NC-SA for non-commercial use. If you use it, cite SemanticKITTI (Behley et al., ICCV 2019) and KITTI (Geiger et al., CVPR 2012).
+The MIT licence does not cover the data or the pictures of scans in `report/`: SemanticKITTI is licensed CC BY-NC-SA, for non-commercial use. If you use it, cite SemanticKITTI (Behley et al., ICCV 2019) and KITTI (Geiger et al., CVPR 2012).

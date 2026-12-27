@@ -1,7 +1,7 @@
 # Final plan: per-point expert routing for multi-view LiDAR segmentation
 
 Version 2 · 9 Nov 2026 · **the single source of truth for this project.** It supersedes the kickoff doc, `plan-v2.md` and the feasibility check.
-CO3133 Deep Learning and Applications (HK252), worth 40% of the grade, **due Sun 13 Dec 2026**.
+CO3117 Machine Learning (named CO3133 Deep Learning and Applications (HK252) here until 27 Dec, §16), worth 40% of the grade, **due Sun 13 Dec 2026**.
 
 Labels used below:
 - **DECISION**: fixed.
@@ -55,7 +55,7 @@ Negative findings earn credit for sound analysis but do not establish a strength
 
 The instructor may fund compute for 1-2 promising teams. Pitch with the Gate 1 results if they are strong.
 
-**OPEN (ask now):** the brief says "your codebase must contain your own implementation work" and only explicitly allows AI for the report's language. Ask the instructor whether AI coding assistants are allowed, and disclose their use in the report either way.
+**Closed on 27 Dec by the user: no statement in the report (§16).** Was OPEN: the brief says "your codebase must contain your own implementation work" and only explicitly allows AI for the report's language. Ask the instructor whether AI coding assistants are allowed, and disclose their use in the report either way.
 
 ## 3. Compute and storage (measured 8-9 Nov 2026 unless noted)
 
@@ -388,6 +388,7 @@ Learned baselines train on router_train, are tuned on router_dev, and run 3 seed
 
 ```
 docs/PLAN.md                          this file
+LICENSE                               MIT, for the code
 README.md                             results, method, protocol and claim, how to reproduce, data access, layout, reuse table
 pytest.ini                            pythonpath = . ; testpaths = tests
 requirements.txt                      torch==2.11.0 (preinstalled), spconv-cu126==2.3.8, numpy, pyyaml, pytest, huggingface_hub, fsspec, aiohttp, torch_geometric, timm, addict
@@ -490,7 +491,7 @@ Tests that must exist and pass:
 | Experts too similar (Gate 1 fails) | train the weaker one longer, or swap CENet for a BEV expert |
 | Router does not beat stacking (Gate 2 fails) | honest negative result with ablations; secondary results still reported |
 | Overclaiming novelty | use the positioning below; never claim "first" |
-| AI coding policy | ask the instructor; disclose |
+| AI coding policy | ask the instructor; disclose (27 Dec: no statement, the user's decision, §16) |
 
 ### Positioning against prior work (for Intro and Related work)
 
@@ -509,7 +510,7 @@ Tests that must exist and pass:
 ## 15. Kickoff prompt for Claude Code (paste as Project instructions or first message)
 
 ```text
-You are my research engineer for a CO3133 Deep Learning project, due Sun 13 Dec 2026 (English LNCS report + code + checkpoints). The full plan is docs/PLAN.md: read it before every task and follow it; it overrides anything else. Work step by step, stop after each task and show me what you did, ask before downloading large data or starting any run longer than about 1 hour, and never invent results: every number must come from a script you ran. Be concise and briefly explain LiDAR/ML terms the first time (I am new to LiDAR). Never change the data protocol, the pre-registered claim or the metric definitions without asking me and logging the change in PLAN.md §16.
+You are my research engineer for a CO3117 Machine Learning project, due Sun 13 Dec 2026 (English LNCS report + code + checkpoints). The full plan is docs/PLAN.md: read it before every task and follow it; it overrides anything else. Work step by step, stop after each task and show me what you did, ask before downloading large data or starting any run longer than about 1 hour, and never invent results: every number must come from a script you ran. Be concise and briefly explain LiDAR/ML terms the first time (I am new to LiDAR). Never change the data protocol, the pre-registered claim or the metric definitions without asking me and logging the change in PLAN.md §16.
 
 PROJECT: per-point expert routing for LiDAR semantic segmentation on SemanticKITTI. Two frozen experts trained from scratch: SpUNet (voxel, Pointcept) and CENet (range image). A small router outputs per-point weights over the experts, trained with L_seg + lambda_r KL(q||w) + lambda_b per-range-bin balance loss (PLAN §7).
 
@@ -632,4 +633,4 @@ FIRST TASKS (PLAN §11, week 1): (1) scaffold the repo and the split tests exact
 | 27 Dec | **Example scans drawn; both figures in the report** (the user ran cell 4; raw output: `scripts/molab/result/29_example_scans.ipynb`, git-ignored; pictures, LaTeX and `examples.json` in the checkpoint repo under `examples/`). The 11 tests passed on molab; the pass over all 1,101 scans of router_dev (33 s) gave both stored mIoU values again (router, seed 0: 63.8182%; mean of probabilities at T = 1: 63.6500%). **Router - averaging in accuracy per scan, points:** min -7.55, quartiles -0.13 and +0.20, median +0.05, max +18.39; the router ahead in 647 scans. **Largest gain, 06/000902** (accuracy, %: SpUNet 89.08, CENet 62.03, averaging 69.05, router 87.44): 20,417 truck points that averaging takes for other-vehicle; in the square only SpUNet is right at 31,190 points, with a mean weight on SpUNet of 0.833 there. **Median, 06/000418** (87.34, 86.27, 87.60, 87.65). **Largest loss, 06/000416** (73.71, 82.74, 82.67, 75.11): 8,504 car points that the router takes for truck; where only CENet is right (14,357 points) the mean weight on SpUNet is 0.768. **The rule was kept as fixed**, although the median and the largest loss turned out to be two scans apart, so the lower two rows show nearly the same place. **Limit of the view:** from above the side of a vehicle is a thin strip: of the points only one method gets right, 475 of 20,962, 277 of 821 and 388 of 9,013 are visible; the caption says so and gives the counts. **What it suggests (from recorded numbers, not tested):** in both extremes the router leans towards SpUNet on a large vehicle beside the car, once rightly, once wrongly. On trucks SpUNet is the better expert on router_train (68.2 against 19.4% IoU) and router_dev (62.6 against 46.2%), on final_eval the worse one (25.71 against 69.60%), which may be why the router loses most there on trucks. **Report:** Fig. 1 (labelled scans, §4.1), Fig. 4 (router against averaging) and a paragraph in RQ3; the limitation on trucks reworded accordingly. The older figures are now Figs. 2, 3 and 5. No other number changed. Not compiled here: a new Overleaf build is needed, with both PNG files uploaded; `report/ML_251.pdf` is of 9 Dec |
 | 27 Dec | **Report compiled on the laptop** (the user: "use the latexpdf-mcp"; a local tool that runs `latexmk`). **Correction:** earlier rows say there is no LaTeX on the laptop; it has MiKTeX with the LNCS class. Result: 21 pages (19 on 9 Dec), no LaTeX or BibTeX error or warning about references, no overfull line; Fig. 1 on page 6, Fig. 4 on page 16; no page of floats only. Two small edits: a panel heading of Fig. 4 shortened, and the first sentence on the learned baselines 4 and 5 reworded because it ran 19 pt into the margin (no number changed). `report/README.md` has the command. The 5 `\TODO`s remain |
 | 27 Dec | **GitHub repo renamed** to `binswing/lidar-expert-routing` (by the user; before: `LiDAR_seg_test`, which GitHub redirects). Changed with it: the molab cells (the clone is now `/tmp/lidar-expert-routing`, so an old notebook needs the new cell 1), their test, §3, §15, and the report's repository link. **README rewritten** for readers who do not know the project: results first, commands to copy, no status table (its history is in this section). The repo is visible without signing in; the three Hugging Face repos are not, so the report's sentence that the checkpoints are released is not true yet |
-| OPEN, now | Instructor's policy on AI coding assistance |
+| 27 Dec | **Author, course and licence** (the user's answers to the open points). (1) **Author:** one name on the report, with the student ID. (2) **Course: CO3117 Machine Learning.** Earlier versions of this plan, the README and the report named CO3133 Deep Learning and Applications (HK252); §2 still summarises the brief of that name and was not checked against another one. (3) **AI-use statement: DECISION by the user ("skip it"):** the paragraph is taken out of the report. This departs from §2, which says to disclose the use either way; the instructor's policy was not recorded here. (4) **MIT licence** for the code (`LICENSE`); reused sources keep theirs, and the data and the pictures of scans stay under CC BY-NC-SA. No `\TODO` is left in the report |

@@ -15,7 +15,7 @@ If the citations come out as `[?]` and the References section is empty, BibTeX f
 ## What is not filled in yet
 
 - The values of the single evaluation on final_eval (sequence 08) are filled in (9 Dec) from `scripts/final_eval.py --table` (`scripts/molab/result/23_final_eval.ipynb`); `\FE{...}` (red) would mark one that is still missing, and none is left.
-- `\TODO{...}` (blue) marks the authors' decisions: names, institution and the AI-use statement, which depends on the instructor's policy (PLAN §2, §16).
+- `\TODO{...}` (blue) would mark an open decision of the author; none is left (27 Dec). The author's name uses the T5 font encoding; the fonts are Latin Modern (package `lm`). MiKTeX and Overleaf have both.
 - Figs. 1 and 4 (scans seen from above) are the files `example_labels.png` and `example_routing.png` in this folder, drawn by `scripts/example_scans.py` (`scripts/molab/result/29_example_scans.ipynb`).
 - Other figures: Fig. 2 (mIoU per range bin; router minus averaging on both splits) and Fig. 3 (the router's weight per class and range bin) are pgfplots and coloured tables written by a script from the printed final_eval tables; they need `pgfplots`, which Overleaf has. Fig. 5 (reliability diagrams) is written the same way from `scripts/final_eval.py --reliability` (`scripts/molab/result/24_reliability.ipynb`).
 

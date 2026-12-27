@@ -148,7 +148,7 @@ Upstream code is not copied into this repo. Each expert is an upstream checkout 
 
 | Source | Licence | What we use | Our changes |
 | --- | --- | --- | --- |
-| [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class) | copied unchanged into `configs/semantickitti_classes.yaml` |
+| [semantic-kitti-api](https://github.com/PRBonn/semantic-kitti-api) | MIT | `learning_map` (raw label → class); `color_map` (the class colours) | copied unchanged into `configs/semantickitti_classes.yaml`; the colours of the 19 classes into `scripts/example_scans.py` |
 | [Pointcept](https://github.com/Pointcept/Pointcept) | MIT | SpUNet model, config, transforms and training loop | `experts/pointcept.patch` (imports, split names); every other difference is in `experts/spunet.py` |
 | [CENet](https://github.com/huixiancheng/CENet) | MIT | model, losses, data loading and training loop; the neighbour search of its KNN post-processing is re-implemented for the soft KNN | `experts/cenet.patch` (validation off, resume, old names); every other difference is in `experts/cenet.py` |
 | [Calib3D](https://github.com/worldbench/Calib3D) | Apache-2.0 | DeptS calibration (`Depth_Aware_Scaling` in `calib_model.py`, commit `88b73ec`), re-implemented, no code copied | `router/calibration.py`: the same form, start values and entropy threshold; fitted by full-batch NLL like the other calibrators; its temperature kept at 0.05 or more (PLAN §16, 18 Nov) |
@@ -185,6 +185,7 @@ Everything except the laptop checks ran in molab notebooks: one NVIDIA RTX PRO 6
 | 13 | final_eval, once | `scripts/restore_data.py --roles final_eval`, `scripts/dump_spunet.py --run spunet-v1 --roles final_eval`, `scripts/dump_cenet.py --run cenet-v1 --roles final_eval`, `scripts/final_eval.py`; `--table` prints the stored result again, `--reliability` the data of the reliability diagrams | 30 min |
 | 14 | RQ5, a sparser sensor, on final_eval (after step 13) | `scripts/rq5.py run`, as a background job (the experts' outputs for the full scans, the full-input pass, the sparse copy, the experts' outputs for it, the sparse-input pass); `scripts/rq5.py table` prints it again | 24 min (the full scans' outputs were still on disk from step 13) |
 | 15 | RQ2, per-point vs neighbourhood, 9 runs and the 3 of its size control (after step 10) | `scripts/neighbourhood.py`, as a background job (the statistics of the 76 inputs with `scripts/fit_neighbourhood_stats.py`, the 9 runs with `--neighbourhood`, then the 3 router runs with `--hidden 92`); `--table` | about 2.6 h of training for the 9 (the neighbour searches not measured), 34 min for the size control |
+| 16 | The report's example scans, from router_dev and the labels of router_train (after step 10) | `scripts/example_scans.py` (both figures as PNG with their LaTeX, stored under `examples/` in the checkpoint repo) | not measured yet |
 
 Steps 2 and 3 write `spunet-v1` and `cenet-v1` to the checkpoint repo; later steps fetch everything they need from there. `scripts/final_eval.py` refuses to score sequence 08 a second time, so a reproduction needs fresh repos.
 
@@ -221,7 +222,8 @@ Steps 2 and 3 write `spunet-v1` and `cenet-v1` to the checkpoint repo; later ste
                                         probe_rows.py and rq5.py (RQ5, the sparser sensor),
                                         fit_neighbourhood_stats.py and neighbourhood.py (the RQ2 ablation per-point vs
                                         neighbourhood: the statistics of its 76 inputs, its 9 runs and the 3 of its
-                                        size control as one job, its tables)
+                                        size control as one job, its tables),
+                                        example_scans.py (the report's pictures of scans, chosen by rule)
     experts/                            pinned upstream commits, patch files, and our expert code (upstream.py, spunet.py, cenet.py)
     router/                             fusion.py (the two averages), temperature.py (T per expert), features.py (the 13 inputs),
                                         data.py (one scan with both experts' outputs), files.py (the fitted files and their checks);

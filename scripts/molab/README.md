@@ -77,48 +77,43 @@ INSTALLED = True
 ```
 
 ```python
-# cell 4: the current task. Now: the size control of the RQ2 ablation "per-point vs neighbourhood" on router_dev, as
-# one background job (PLAN §7, §10, §16 of 9 Dec). The cell returns after a few minutes in a new session (the tests
-# and the two restores); the job starts only if all of them pass. It is the job of 27_neighbourhood again: its 9 runs
-# and the statistics are stored, so it trains only the 3 new runs, the per-point router of Gate 2 with both hidden
-# layers 92 wide instead of 64 (10,030 parameters, about the 10,050 of the router with the neighbourhood inputs),
-# seeds 0, 1, 2. No neighbour search. Not measured: probably about 40 to 50 minutes in all. Then cells 5 and 6.
-# If cell 5 says "not running" before the job has ended with exit code 0, run this cell again: stored runs are not
-# trained again.
+# cell 4: the current task. Now: the example scans of the report (PLAN §11, §16 of 27 Dec): labelled scans for the data
+# card, and where the router gains and loses against averaging on router_dev. Trains and scores nothing new, stores
+# five small files under examples/ in the checkpoint repo. No background job. Not measured: probably a few minutes in a
+# new session, most of them the two restores. The long block of letters at the end is the two pictures as text: leave it.
+# Then download the notebook as: 29_example_scans.ipynb
 INSTALLED  # makes marimo run cell 3 first
-sh(f"{PY} -m pytest -q tests/test_neighbourhood.py tests/test_router.py"
+sh(f"{PY} -m pytest -q tests/test_example_scans.py"
    f" && {PY} scripts/restore_data.py --roles router_train router_dev"
-   f" && {PY} scripts/restore_dumps.py --experts spunet cenet --roles router_train router_dev"
-   f" && {PY} scripts/molab/job.py start --name size_control --dir {PERSIST}/jobs -- {PY} scripts/neighbourhood.py",
-   cwd=REPO)
+   f" && {PY} scripts/restore_dumps.py --experts spunet cenet --roles router_dev"
+   f" && {PY} scripts/example_scans.py --workers 16 --print-png", cwd=REPO)
 ```
 
 ```python
-# cell 5: look at the background job. Run it whenever you want to see how far it is.
+# cell 5: the last background job, the size control (ended 9 Dec). Not needed for the current task.
 INSTALLED
 sh(f"{PY} scripts/molab/job.py status --name size_control --dir {PERSIST}/jobs --lines 6", cwd=REPO)
-sh(f"grep -h -e '^=== ' -e 'timing over' -e 'STOP' {PERSIST}/jobs/size_control.log | tail -40", cwd=REPO)
 ```
 
 ```python
-# cell 6: once cell 5 shows "ended ..., exit code 0": the tables again, from the stored runs. Trains nothing.
-# Then download the notebook as: 28_size_control.ipynb
+# cell 6: the tables of the neighbourhood ablation again, from the stored runs. Not needed for the current task.
 INSTALLED
 sh(f"{PY} scripts/neighbourhood.py --table", cwd=REPO)
 ```
 
 What cells 4, 5 and 6 do now:
 
-- Cell 4 runs the tests of the neighbourhood ablation and of the router, restores the scans, labels and both experts' outputs of `router_train` and `router_dev`, and, only if all of that succeeds, starts one background job, `scripts/neighbourhood.py`. The job:
-  - finds the statistics of the 76 inputs and the 9 runs of the neighbourhood ablation stored, so it computes and trains none of them;
-  - trains the 3 runs of the size control one after another, each `scripts/train_router.py --lambda-route 1 --tau 1 --seed S --hidden 92 --max-minutes 60`; each is stored under `router/runs/router-lambda1-tau1-hidden92-seed<S>/` when it ends;
-  - prints the tables: first those of 27_neighbourhood again, then the size control: the router at width 64 (Gate 2), at width 92, and with the neighbourhood inputs, by seed; width 92 against width 64 and the neighbourhood router against width 92, with the rule of PLAN §6 for the record.
-- A stored run is not trained again. If molab ends the session, run cell 4 again: the job carries on.
-- Cell 5 shows how far the job is. Cell 6 prints the tables again from the stored runs.
+- Cell 4 runs the tests of the script, restores the scans of `router_train` and `router_dev` and both experts' outputs of `router_dev`, and runs `scripts/example_scans.py`. The script:
+  - draws the middle scan of sequences 06, 09 and 10, coloured by class (`example_labels.png`);
+  - compares the router of Gate 2 (seed 0) with the mean of probabilities at T = 1 on all 1,101 scans of `router_dev`; both must give their stored mIoU again, or it stops and draws nothing;
+  - draws the scan with the router's largest gain, the median scan and the scan with its largest loss (`example_routing.png`), and prints what each picture holds;
+  - stores the pictures, their LaTeX and the numbers under `examples/` in the checkpoint repo, and prints the pictures as text, so that the downloaded notebook carries them. `scripts/example_scans.py --unpack scripts/molab/result/29_example_scans.ipynb` turns them back into files on the laptop.
+- Sequence 08 is not read. Cells 5 and 6 are left from the size control; they are not needed now.
 - If something prints `STOP`, send the output as it is.
 
 Earlier contents of cell 4, for the record (all safe to repeat):
 
+- cells 4 to 6 of 9 Dec, the size control of the ablation per-point vs neighbourhood: `pytest tests/test_neighbourhood.py tests/test_router.py`, the two restores of `router_train` and `router_dev`, then `scripts/molab/job.py start --name size_control --dir {PERSIST}/jobs -- {PY} scripts/neighbourhood.py` (3 runs at width 92 in 33.7 min; 63.91%), `job.py status --name size_control` and `scripts/neighbourhood.py --table`.
 - cells 4 to 6 of 9 Dec, the RQ2 ablation per-point vs neighbourhood on router_dev: `rm -rf /tmp/data_sparse /tmp/dumps_sparse`, `pytest tests/test_neighbourhood.py tests/test_router.py tests/test_stacking.py tests/test_amvnet.py`, the two restores of `router_train` and `router_dev`, then `scripts/molab/job.py start --name neighbourhood --dir {PERSIST}/jobs -- {PY} scripts/neighbourhood.py` (the statistics and 9 runs; the notebook is of a later session that found them stored), `job.py status --name neighbourhood` and `scripts/neighbourhood.py --table` (router +0.91 to 64.76%, baseline 7 +1.27, stacking +0.10).
 - cells 4 to 6 of 9 Dec, RQ5 (the sparser sensor) on final_eval: `pytest tests/test_rq5.py tests/test_sparse.py tests/test_final_eval.py && scripts/restore_data.py --roles final_eval && scripts/molab/job.py start --name rq5 --dir {PERSIST}/jobs -- {PY} scripts/rq5.py run` (23.6 min; both passes stored once), `job.py status --name rq5` and `scripts/rq5.py table`.
 - cell 4 of 9 Dec, the probe of RQ5's rule: `pytest tests/test_probe_rows.py && scripts/restore_data.py --roles router_dev && scripts/probe_rows.py --role router_dev --frames 40` (scans only, no label).
@@ -207,6 +202,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job (23.6 min), and the table: every method loses 2.59 to 6.06 mIoU points, the router 3.48, the plain average 4.23, 9 Dec |
 | `27_neighbourhood.ipynb` | the RQ2 ablation per-point vs neighbourhood on router_dev: the statistics of the 76 inputs and 9 runs as a background job (this notebook is of a later session that found all 9 stored), and their tables (router +0.91 to 64.76%, baseline 7 +1.27, stacking +0.10), 9 Dec |
 | `28_size_control.ipynb` | the size control of that ablation: the per-point router of Gate 2 with both hidden layers 92 wide (10,030 parameters), seeds 0, 1, 2, as a background job (33.7 min), and the tables (width 92: 63.91%, +0.05, within the ranges; the neighbourhood router 0.86 points above it), 9 Dec |
+| `29_example_scans.ipynb` | the example scans of the report: labelled scans of sequences 06, 09 and 10, and the router against averaging on three `router_dev` scans chosen by rule (not run yet) |
 
 `scripts/molab/result/` is git-ignored.
 

@@ -8,7 +8,7 @@ A LiDAR scan is a cloud of about 120,000 3D points measured by a rotating laser 
 
 **The answer:** it clearly beats a stacking network that gets the same inputs, but it does not beat plainly averaging the two experts. It is the best method for points 30 m or more away.
 
-[Results](#results) · [Method](#method) · [Protocol](#protocol) · [Reproduce](#reproduce) · [Repository layout](#repository-layout) · [Report](report/README.md) · [Plan and decision log](docs/PLAN.md)
+[Results](#results) · [Method](#method) · [Protocol](#protocol) · [Reproduce](#reproduce) · [Repository layout](#repository-layout) · [Report (PDF)](report/ML_261.pdf) · [Plan and decision log](docs/PLAN.md)
 
 ## Results
 
@@ -187,7 +187,7 @@ The tests use made-up data. Those that need torch, scipy or the experts' code ar
 | Folder | Contents |
 | --- | --- |
 | [docs/PLAN.md](docs/PLAN.md) | the plan, with a dated log of every decision and run (§16) |
-| [report/](report/README.md) | the report in LaTeX and how to compile it |
+| [report/](report/README.md) | the report as a [PDF](report/ML_261.pdf) and in LaTeX, and how to compile it |
 | [configs/](configs) | class map, metric settings, storage repos |
 | [data/](data) | the split definition, the scan lists and the point counts per class; no scans |
 | [protocol/](protocol) | the splits and the guard against leakage, the storage formats, the sparser sensor |

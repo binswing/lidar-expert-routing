@@ -1,6 +1,6 @@
 # Report
 
-The project report in Springer's LNCS format (`main.tex`, `references.bib`).
+The project report in Springer's LNCS format: [ML_261.pdf](ML_261.pdf), compiled on Overleaf from `main.tex` and `references.bib`.
 
 ## Compiling
 

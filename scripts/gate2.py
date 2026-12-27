@@ -307,7 +307,7 @@ def main() -> int:
         changed = sorted(key for key in content if previous.get(key) != content[key])
         if not args.force:
             print(f"STOP: the checkpoint repo holds another Gate 2 result as {STORED} (different: {changed}). Gate 2 is "
-                  "fixed once; give --force only after agreeing in the chat, and log it in PLAN section 16.")
+                  "fixed once; give --force only after agreement, and log it in PLAN section 16.")
             return 1
         print(f"the checkpoint repo holds another Gate 2 result (different: {changed}); it is replaced (--force)")
     hf_store.upload("checkpoints", {STORED: path})

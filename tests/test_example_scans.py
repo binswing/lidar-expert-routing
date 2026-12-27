@@ -180,7 +180,7 @@ def test_both_figures_are_drawn_from_the_scored_methods_and_stored(world, monkey
         assert not re.search(r"(?<!\\)_", source.replace(f"example_{which}.png", ""))        # no bare underscore
     assert ranked[-1] in source and "from all 5" in source
 
-    notebook = tmp / "saved.ipynb"                                 # what the user sends back
+    notebook = tmp / "saved.ipynb"                                 # the notebook as downloaded
     notebook.write_text(json.dumps({"cells": [{"outputs": [{"text": out}]}]}))
     (tmp / "results/examples/example_routing.png").unlink()
     assert call(monkeypatch, ex, "example_scans.py", "--unpack", notebook) == 0

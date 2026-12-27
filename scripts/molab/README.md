@@ -68,7 +68,7 @@ if not os.path.isdir(REPO):
 ```
 
 ```python
-# cell 2: fetch the newest code. Run it whenever Claude says "pull".
+# cell 2: fetch the newest code. Run it whenever something new was pushed.
 sh("git pull", cwd=REPO)
 ```
 
@@ -165,12 +165,9 @@ sh(f"{PY} scripts/molab/day1.py --persist {PERSIST}", cwd=REPO)
 
 Steps can be chosen with `--only` or `--skip` (`probe`, `install`, `check`, `disk`, `heartbeat`). The heartbeat never starts twice: if its log already holds a run, only the status is printed. `sh(f"{PY} scripts/molab/heartbeat.py status --log {PERSIST}/heartbeat.log", cwd=REPO)` shows it at any time.
 
-### Sending the results back
+### Keeping the results
 
-Either way works:
-
-- Download the notebook as a Jupyter notebook (`.ipynb`) and save it in `scripts/molab/result/`. That file keeps what the cells printed. The Markdown download does not: it holds only the code.
-- Or copy everything cell 4 printed and paste it into the chat.
+Download the notebook as a Jupyter notebook (`.ipynb`) and save it in `scripts/molab/result/`. That file keeps what the cells printed. The Markdown download does not: it holds only the code.
 
 File names: a running number and what the run was, `NN_what.ipynb`. The name for the current run is in the comment at the top of cell 4 or 5. So far (the first four were named before this rule):
 

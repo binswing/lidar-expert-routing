@@ -287,7 +287,7 @@ def execute(args: argparse.Namespace, setup: Setup, *, run: str, method: str, ti
                                  weight_decay=args.weight_decay, seed=args.seed, workers=args.workers,
                                  max_minutes=args.max_minutes)
     except training.TooLong as error:
-        print(f"STOP: {error}. Nothing was saved. Agree on the run in the chat first, then raise --max-minutes.")
+        print(f"STOP: {error}. Nothing was saved. If a run this long is intended, raise --max-minutes.")
         return 1
     train_seconds = time.time() - started
 

@@ -3,7 +3,7 @@
     python scripts/neighbourhood.py            # the statistics once, then the missing runs one after another, then the tables
     python scripts/neighbourhood.py --table    # only the tables of the runs stored so far; trains nothing, needs no GPU
 
-What the user decided (17 Nov and 9 Dec, PLAN §16): the router fixed at Gate 2, the
+What was decided (17 Nov and 9 Dec, PLAN §16): the router fixed at Gate 2, the
 stacking variant fixed at Gate 2 (baseline 6) and baseline 7 each get 76 more inputs
 per point, the mean and the largest value of each expert's q_k(c) at T_k over the
 point's 15 nearest other points of the scan (router/features.py `context`). Each is
@@ -14,7 +14,7 @@ per-point; this is an ablation, and the larger first layer means a gain may come
 capacity as well as from the neighbourhood (stacking gets the same inputs, which bounds
 this but does not remove it).
 
-The size control (proposed after the 9 runs and agreed by the user on 9 Dec, PLAN §16):
+The size control (proposed after the 9 runs and agreed on 9 Dec, PLAN §16):
 the per-point router of Gate 2 with both hidden layers 92 wide instead of 64, 10,030
 parameters against the 10,050 of the neighbourhood router, seeds 0, 1, 2 (router/runs.py
 `size_control_runs`; scripts/train_router.py --hidden 92). The job trains these 3 runs

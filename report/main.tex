@@ -22,8 +22,9 @@
 \newcommand{\TODO}[1]{\textcolor{blue}{\textbf{[TODO: #1]}}}
 \newcommand{\lr}{\lambda_r}
 \newcommand{\lb}{\lambda_b}
+\newcommand{\swatch}[2]{\mbox{\textcolor[HTML]{#1}{\rule{1.2ex}{1.2ex}}~#2}}   % a colour and its meaning, for the scans
 
-% Float placement: the Results have eleven large floats. LaTeX's defaults let a text page take few of them, so they
+% Float placement: the Results have twelve large floats. LaTeX's defaults let a text page take few of them, so they
 % queued up and were forced out as float-only pages before the Limitations (one with a single table). These limits
 % let text pages hold more and larger floats, and a page of floats only must be at least 80% full.
 \renewcommand{\topfraction}{0.9}
@@ -124,7 +125,17 @@ A calibrator divides a method's log-probabilities by a positive temperature and 
 \subsection{Data}\label{sec:data}
 \paragraph{Source and licence.} SemanticKITTI~\cite{behley2019semantickitti} provides a semantic label for every point of the KITTI odometry LiDAR scans~\cite{geiger2012kitti}, recorded with a 64-beam Velodyne HDL-64E in and around Karlsruhe, Germany. The labels are released under CC BY-NC-SA. Sequences 00--10 are labelled; 11--21 form the hidden test set and are never used.
 
-\paragraph{Labels and counts.} Each point's raw label is mapped by the official table to one of 19 classes or \emph{unlabeled}, which is ignored. Table~\ref{tab:splits} gives the splits and Table~\ref{tab:classes} the class distribution of each role, computed from the label files. The distribution is highly skewed: road, vegetation, sidewalk, building and terrain hold most points, while bicyclist, motorcyclist, bicycle, person and motorcycle each hold at most 0.1\% in every role.
+\paragraph{Labels and counts.} Each point's raw label is mapped by the official table to one of 19 classes or \emph{unlabeled}, which is ignored. Table~\ref{tab:splits} gives the splits and Table~\ref{tab:classes} the class distribution of each role, computed from the label files. The distribution is highly skewed: road, vegetation, sidewalk, building and terrain hold most points, while bicyclist, motorcyclist, bicycle, person and motorcycle each hold at most 0.1\% in every role. Fig.~\ref{fig:examples} shows three labelled scans.
+
+\begin{figure}[t]
+\centering\scriptsize
+\parbox[t]{0.3333\linewidth}{\centering 06/000550 (router\_dev)}%
+\parbox[t]{0.3333\linewidth}{\centering 09/000795 (router\_train)}%
+\parbox[t]{0.3333\linewidth}{\centering 10/000600 (router\_train)}\\[2pt]
+\includegraphics[width=\linewidth]{example_labels.png}\\[2pt]
+\swatch{6496F5}{car}\hspace{0.6em} \swatch{64E6F5}{bicycle}\hspace{0.6em} \swatch{1E3C96}{motorcycle}\hspace{0.6em} \swatch{501EB4}{truck}\hspace{0.6em} \swatch{0000FF}{other-vehicle}\hspace{0.6em} \swatch{FF1E1E}{person}\hspace{0.6em} \swatch{FF00FF}{road}\hspace{0.6em} \swatch{FF96FF}{parking}\hspace{0.6em} \swatch{4B004B}{sidewalk}\hspace{0.6em} \swatch{FFC800}{building}\hspace{0.6em} \swatch{FF7832}{fence}\hspace{0.6em} \swatch{00AF00}{vegetation}\hspace{0.6em} \swatch{873C00}{trunk}\hspace{0.6em} \swatch{96F050}{terrain}\hspace{0.6em} \swatch{FFF096}{pole}\hspace{0.6em} \swatch{FF0000}{traffic-sign}\hspace{0.6em}
+\caption{Example scans with their labels: the middle scan of sequences 06, 09 and 10, seen from above, 80\,m $\times$ 80\,m around the sensor (cross), driving direction up. Where points lie above one another the highest is shown; unlabeled points are left out. Colours as in the dataset's own tools; bar: 10\,m.}\label{fig:examples}
+\end{figure}
 
 \paragraph{Duplicates and bias.} Consecutive scans of a drive overlap almost entirely, so every split takes whole sequences and near-duplicate scans never cross splits. Some drives may pass the same streets, so spatial overlap between sequences cannot be ruled out; this is the standard SemanticKITTI caveat. All scans come from one region, one sensor and daylight, so the results say nothing about other sensors, weather or regions.
 
@@ -334,6 +345,8 @@ On router\_dev the router's mean weight on SpUNet is 0.499 overall and stays bet
 
 On final\_eval (Table~\ref{tab:bins}, Fig.~\ref{fig:range}a) the router loses to averaging within 20\,m ($-1.71$ and $-0.35$ points) and wins from 20\,m on ($+1.13$, $+2.46$, $+2.12$); at 30\,m and more it is the best of all methods. Per class, almost all of its deficit against averaging is one class: on truck it reaches 47.18\% IoU against 68.44\% for averaging (SpUNet 25.71\%, CENet 69.60\%), which alone costs 1.12 mIoU points; over the other 18 classes the two are level. Truck holds 0.107\% of the test sequence's labelled points, but mIoU weights it like road. Elsewhere the router gains on fence ($+3.08$), other-vehicle ($+2.24$) and car ($+1.98$) and loses on parking ($-5.20$) and terrain ($-3.33$). Its mean weight on SpUNet is 0.493 overall and falls to 0.458 at 40\,m and more; where only SpUNet is right it gives SpUNet the larger weight on 53.2\% of those points, against 72.6\% on router\_dev, so its point-wise routing transfers less well than its behaviour by range. That behaviour is the same on both splits: the router loses to averaging within 10\,m and gains from 20\,m on (Fig.~\ref{fig:range}b). Per class (Fig.~\ref{fig:weights}) it gives SpUNet more weight on bicycles and motorcycles beyond 10\,m (up to 0.707) and CENet more on cars, roads and vegetation, most of all far away (car: 0.405 at 40\,m and more); on trucks its weight swings between bins, from 0.642 within 10\,m to 0.360 at 10--20\,m.
 
+\paragraph{Examples.} Fig.~\ref{fig:qualitative} shows three router\_dev scans, picked by a rule that was fixed before any was drawn. In most scans the two methods hardly differ: for the middle half of the 1,101 scans the router's point accuracy is between 0.13 points below and 0.20 points above that of averaging, and it is ahead in 647. Both extremes come from one large vehicle beside the car. In the largest gain it is a truck: averaging takes 20,417 of its points for other-vehicle where the router is right, and where only SpUNet is right in the square shown, the router's mean weight on SpUNet is 0.833. In the largest loss it is a car that the router takes for a truck; where only CENet is right, the router still gives SpUNet 0.768. This lean towards SpUNet fits what the router was trained on: on trucks SpUNet reaches 68.2\% IoU on router\_train against 19.4\% for CENet, and 62.6\% against 46.2\% on router\_dev. On final\_eval the order is reversed (25.71\% against 69.60\%), which may be why the router loses most there on trucks; we did not test this.
+
 \begin{table}[t]
 \centering
 \caption{mIoU (\%) per range bin on final\_eval, means over seeds.}\label{tab:bins}
@@ -421,6 +434,22 @@ all points & \cellcolor{orange!2!white}0.493 & \cellcolor{orange!1!white}0.496 &
 \end{tabular}
 \end{adjustbox}
 \caption{The router's mean weight on SpUNet per class and range bin on final\_eval (means over seeds; the weight on CENet is one minus it). Blue: more weight on SpUNet; orange: more on CENet; the colour is full at 0.25 from an even split.}\label{fig:weights}
+\end{figure}
+
+\begin{figure}[t]
+\centering\scriptsize
+\parbox[t]{0.2500\linewidth}{\centering (a) labels}%
+\parbox[t]{0.2500\linewidth}{\centering (b) which expert is right}%
+\parbox[t]{0.2500\linewidth}{\centering (c) router's weight}%
+\parbox[t]{0.2500\linewidth}{\centering (d) router against average}\\[2pt]
+\includegraphics[width=\linewidth]{example_routing.png}\\[2pt]
+\parbox[t]{0.2500\linewidth}{\centering classes below}%
+\parbox[t]{0.2500\linewidth}{\centering \swatch{257DE0}{only SpUNet} \swatch{F47230}{only CENet}}%
+\parbox[t]{0.2500\linewidth}{\centering \swatch{257DE0}{SpUNet} \swatch{D6D6D6}{even} \swatch{F47230}{CENet}}%
+\parbox[t]{0.2500\linewidth}{\centering \swatch{008A17}{only router} \swatch{E24D8B}{only average}}\\[3pt]
+(b), (d): \swatch{D6D6D6}{both right} \swatch{464646}{neither right}\\[2pt]
+(a): \swatch{6496F5}{car}\hspace{0.6em} \swatch{501EB4}{truck}\hspace{0.6em} \swatch{0000FF}{other-vehicle}\hspace{0.6em} \swatch{FF28C8}{bicyclist}\hspace{0.6em} \swatch{FF00FF}{road}\hspace{0.6em} \swatch{4B004B}{sidewalk}\hspace{0.6em} \swatch{AF004B}{other-ground}\hspace{0.6em} \swatch{FFC800}{building}\hspace{0.6em} \swatch{FF7832}{fence}\hspace{0.6em} \swatch{00AF00}{vegetation}\hspace{0.6em} \swatch{873C00}{trunk}\hspace{0.6em} \swatch{96F050}{terrain}\hspace{0.6em} \swatch{FFF096}{pole}\hspace{0.6em} \swatch{FF0000}{traffic-sign}\hspace{0.6em}
+\caption{Where the router (seed 0) gains and loses against averaging ($T=1$) on router\_dev, seen from above, driving direction up. The scans are chosen by rule from all 1,101, by the share of labelled points each method gets right. Top: the router's largest gain (06/000902, $+18.39$ points); the strip right of the sensor is the side of a truck, which averaging takes for other-vehicle (20,417 points). Middle: the median scan (06/000418, $+0.05$). Bottom: its largest loss (06/000416, $-7.55$); the strip is a car, part of which the router takes for a truck (8,504 points). Each row is the 40\,m $\times$ 40\,m square with the most points that only one of the two gets right. The colour in (c) is full at 0.25 from an even split. Only the highest point at each place is shown, so upright surfaces look thin. Cross: the sensor; bar: 10\,m.}\label{fig:qualitative}
 \end{figure}
 
 \subsection{Is the fused output well calibrated? (RQ4)}
@@ -529,7 +558,7 @@ The router has 5,186 parameters, the AMVNet-style head 8,881 and the stacking ne
 %=====================================================================================================
 \section{Limitations}\label{sec:limitations}
 \begin{itemize}
-\item \textbf{The router does not beat averaging.} On router\_dev its lead of 0.21 points passes the pre-registered rule only because the rule's threshold is a seed range, which measures training noise but not which scans are scored; on final\_eval it is 1.05 points behind. Neither difference is clear of scan-to-scan variation, and on the test sequence almost all of the deficit is one small class, truck; why the router leans towards SpUNet on its trucks was not investigated.
+\item \textbf{The router does not beat averaging.} On router\_dev its lead of 0.21 points passes the pre-registered rule only because the rule's threshold is a seed range, which measures training noise but not which scans are scored; on final\_eval it is 1.05 points behind. Neither difference is clear of scan-to-scan variation, and on the test sequence almost all of the deficit is one small class, truck; the experts' order on trucks is reversed between the router's splits and the test sequence, but whether that causes the deficit was not tested.
 \item \textbf{Calibration does not transfer reliably.} Calibrators fitted on router\_dev made the methods that were already well calibrated on sequence 08 worse.
 \item \textbf{A weak control.} Stacking with the same inputs falls 6.11 points below SpUNet on router\_dev, in part because the router side never shows two of the classes. The primary claim therefore rests on a control that is weak for a reason unrelated to routing; the second comparison and residual stacking (6b) were added for this reason.
 \item \textbf{One expert seed each}, because of cost: the variance of the experts is not measured.

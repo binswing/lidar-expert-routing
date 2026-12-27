@@ -23,7 +23,7 @@ With --print-png the pictures are also printed as text (base64), so that a saved
 NOTEBOOK` writes them back as files.
 
 The class colours are those of semantic-kitti-api (config/semantic-kitti.yaml, MIT), the ones the dataset is usually
-shown in. Blue is SpUNet and orange is CENet, as in the report's Fig. 2.
+shown in. Blue is SpUNet and orange is CENet, as in the report's figure of the router's weights.
 """
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ BOTH_RIGHT, FIRST_ONLY, SECOND_ONLY, NEITHER_RIGHT = range(4)
 OUTCOMES = ("both right", "only the first right", "only the second right", "neither right")
 EXPERT_COLOURS = (BOTH, BLUE, ORANGE, NEITHER)      # first = SpUNet, second = CENet
 METHOD_COLOURS = (BOTH, GREEN, MAGENTA, NEITHER)    # first = router, second = averaging
-WEIGHT_SPREAD, WEIGHT_STEPS = 0.25, 10              # full colour at 0.25 from an even split, as in the report's Fig. 2
+WEIGHT_SPREAD, WEIGHT_STEPS = 0.25, 10              # full colour at 0.25 from an even split, as in the report
 
 
 # ---------------------------------------------------------------------------- choosing

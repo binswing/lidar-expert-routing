@@ -202,7 +202,7 @@ File names: a running number and what the run was, `NN_what.ipynb`. The name for
 | `26_rq5.ipynb` | RQ5 on final_eval: both passes (full and sparse input on the kept points) as a background job (23.6 min), and the table: every method loses 2.59 to 6.06 mIoU points, the router 3.48, the plain average 4.23, 9 Dec |
 | `27_neighbourhood.ipynb` | the RQ2 ablation per-point vs neighbourhood on router_dev: the statistics of the 76 inputs and 9 runs as a background job (this notebook is of a later session that found all 9 stored), and their tables (router +0.91 to 64.76%, baseline 7 +1.27, stacking +0.10), 9 Dec |
 | `28_size_control.ipynb` | the size control of that ablation: the per-point router of Gate 2 with both hidden layers 92 wide (10,030 parameters), seeds 0, 1, 2, as a background job (33.7 min), and the tables (width 92: 63.91%, +0.05, within the ranges; the neighbourhood router 0.86 points above it), 9 Dec |
-| `29_example_scans.ipynb` | the example scans of the report: labelled scans of sequences 06, 09 and 10, and the router against averaging on three `router_dev` scans chosen by rule (not run yet) |
+| `29_example_scans.ipynb` | the example scans of the report: labelled scans of sequences 06, 09 and 10, and the router against averaging on three `router_dev` scans chosen by rule (both stored mIoU values reproduced; largest gain +18.39 points of accuracy in 06/000902, median +0.05, largest loss -7.55 in 06/000416), 27 Dec |
 
 `scripts/molab/result/` is git-ignored.
 
